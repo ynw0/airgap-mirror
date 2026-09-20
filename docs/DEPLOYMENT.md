@@ -137,7 +137,9 @@ mirrorctl -url "$BASE" -token "$TOKEN" sources-update <source-id> ./source.json
 
 ### APT
 
-一个 Source 对应一个 suite publication set。`releaseMode` 只能是 `inrelease` 或 `detached`。
+一个 Source 对应一个 suite publication set。`releaseMode` 只能是 `inrelease` 或 `detached`。`architectures`、`components`、`includeSource`、`signingKeyFile`、`gcOwnsPool` 全部必填；省略字段不等于全量镜像。`includeSource=true` 才同步 `Sources`/`.dsc`。`signingKeyFile` 是 Agent 主机上的绝对路径，指向无口令 OpenPGP 私钥；Create/Update 时 Agent 打开并解析该私钥，公网 Analyze 只校验路径语法。
+
+Analyze 按筛选生成子集 `Packages`/`Sources` 与 unsigned `Release`。发布时 Agent 用运营方私钥 clearsign 生成 `InRelease`（或 detached 的 `Release.gpg`）。内网 apt 源必须 `Signed-By` 指向对应公钥，不再使用上游签名。收窄筛选后已发布但不在新子集中的文件不会自动删除，需要显式 GC。
 
 `pool/` 在 Debian 仓库中可能跨多个 suite 共用，因此 physical GC **默认不管理 pool**。只有当该 Source 的整个 `pool/` 确认不存在其他 suite/Source/工具引用时，才可设置 `gcOwnsPool=true`。
 
@@ -153,13 +155,27 @@ curl -fsS -X POST "$BASE/api/v1/sources" \
     "rootPath":"/srv/mirror/apt/debian",
     "publicUrl":"https://repo.internal/apt/debian",
     "enabled":true,
-    "config":{"suite":"bookworm","releaseMode":"inrelease","gcOwnsPool":false}
+    "config":{
+      "suite":"bookworm",
+      "releaseMode":"inrelease",
+      "gcOwnsPool":false,
+      "architectures":["amd64"],
+      "components":["main"],
+      "includeSource":false,
+      "signingKeyFile":"/etc/airgap-mirror/apt.key"
+    }
   }'
+```
+
+apt 客户端：
+
+```text
+deb [signed-by=/etc/apt/keyrings/airgap-mirror.gpg] https://repo.internal/apt/debian bookworm main
 ```
 
 ### PyPI
 
-`upstreamUrl` 是 PEP 691 Simple API 根。仓库布局生成 `simple/<project>/index.html`，distribution 文件保持 `packages/...` 原生相对路径。
+`upstreamUrl` 是 PEP 691 Simple API 根。`platforms` 与 `includeSdist` 全部必填；省略不等于全量。`platforms` 精确匹配 wheel 文件名中的 PEP 427 platform tag（复合标签按 `.` 分段匹配其中一段），不做 manylinux 版本兼容展开。`includeSdist=true` 才收 `.tar.gz` / `.zip` / `.tar.bz2`。仓库布局生成子集 `simple/<project>/index.html`，distribution 文件保持 `packages/...` 原生相对路径。收窄筛选后被排除的已发布文件靠显式 GC。
 
 ```bash
 curl -fsS -X POST "$BASE/api/v1/sources" \
@@ -173,7 +189,7 @@ curl -fsS -X POST "$BASE/api/v1/sources" \
     "rootPath":"/srv/mirror/pypi",
     "publicUrl":"https://repo.internal/pypi/simple",
     "enabled":true,
-    "config":{}
+    "config":{"platforms":["manylinux2014_x86_64","any"],"includeSdist":false}
   }'
 ```
 

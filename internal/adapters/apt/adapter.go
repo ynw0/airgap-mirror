@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -28,11 +27,6 @@ import (
 
 const Provider = "apt-generic"
 
-type Config struct {
-	Suite       string `json:"suite"`
-	ReleaseMode string `json:"releaseMode"`
-}
-
 type Adapter struct{ Client *http.Client }
 
 type releaseSnapshot struct {
@@ -45,24 +39,6 @@ type releaseSnapshot struct {
 func New(client *http.Client) *Adapter   { return &Adapter{Client: client} }
 func (*Adapter) Type() domain.SourceType { return domain.SourceAPT }
 func (*Adapter) Provider() string        { return Provider }
-
-func parseConfig(source domain.Source) (Config, error) {
-	var cfg Config
-	if len(source.ConfigJSON) == 0 {
-		return cfg, fmt.Errorf("apt config is required: %w", domain.ErrInvalid)
-	}
-	if err := json.Unmarshal(source.ConfigJSON, &cfg); err != nil {
-		return cfg, fmt.Errorf("decode apt config: %w", err)
-	}
-	cfg.Suite = strings.Trim(cfg.Suite, "/")
-	if cfg.Suite == "" || strings.Contains(cfg.Suite, "..") {
-		return cfg, fmt.Errorf("suite is required and must be a relative suite name: %w", domain.ErrInvalid)
-	}
-	if cfg.ReleaseMode != "inrelease" && cfg.ReleaseMode != "detached" {
-		return cfg, fmt.Errorf("releaseMode must be inrelease or detached: %w", domain.ErrInvalid)
-	}
-	return cfg, nil
-}
 
 func (a *Adapter) ValidateConfig(ctx context.Context, source domain.Source) error {
 	_ = ctx
@@ -78,7 +54,14 @@ func (a *Adapter) ValidateConfig(ctx context.Context, source domain.Source) erro
 			return fmt.Errorf("%s must be an absolute HTTP(S) URL: %w", name, domain.ErrInvalid)
 		}
 	}
-	_, err := parseConfig(source)
+	cfg, err := parseConfig(source)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(source.RootPath) == "" {
+		return nil
+	}
+	_, err = loadSigningEntity(cfg.SigningKeyFile)
 	return err
 }
 
@@ -147,7 +130,7 @@ func (a *Adapter) Probe(ctx context.Context, source domain.Source) (domain.Upstr
 	if err != nil {
 		return domain.UpstreamState{}, err
 	}
-	return domain.UpstreamState{Cursor: domain.Cursor{Kind: "apt-release-snapshot-sha256", Value: snap.Cursor}, ObservedAt: time.Now(), Summary: cfg.Suite}, nil
+	return domain.UpstreamState{Cursor: domain.Cursor{Kind: cursorKind, Value: subsetCursorValue(snap.Cursor, cfg)}, ObservedAt: time.Now(), Summary: cfg.Suite}, nil
 }
 
 type releaseEntry struct {
@@ -299,18 +282,26 @@ func decompressor(name string, r io.Reader) (io.Reader, io.Closer, error) {
 }
 
 func parseDeb822(r io.Reader, fn func(map[string]string) error) error {
+	return parseDeb822Raw(r, func(rec map[string]string, _ string) error {
+		return fn(rec)
+	})
+}
+
+func parseDeb822Raw(r io.Reader, fn func(map[string]string, string) error) error {
 	s := bufio.NewScanner(r)
 	s.Buffer(make([]byte, 64<<10), 16<<20)
 	rec := map[string]string{}
+	var raw strings.Builder
 	last := ""
 	flush := func() error {
 		if len(rec) == 0 {
 			return nil
 		}
-		if err := fn(rec); err != nil {
+		if err := fn(rec, raw.String()); err != nil {
 			return err
 		}
 		rec = map[string]string{}
+		raw.Reset()
 		last = ""
 		return nil
 	}
@@ -322,6 +313,10 @@ func parseDeb822(r io.Reader, fn func(map[string]string) error) error {
 			}
 			continue
 		}
+		if raw.Len() > 0 {
+			raw.WriteByte('\n')
+		}
+		raw.WriteString(line)
 		if (line[0] == ' ' || line[0] == '\t') && last != "" {
 			rec[last] += "\n" + strings.TrimSpace(line)
 			continue
@@ -352,6 +347,9 @@ func (a *Adapter) Analyze(ctx context.Context, req ports.AnalyzeRequest, sink po
 	if err != nil {
 		return plan, err
 	}
+	if req.Workset == nil || req.Catalog == nil || req.Generated == nil {
+		return plan, fmt.Errorf("apt analyze requires disk workset, catalog, and generated store: %w", domain.ErrInvalid)
+	}
 	snap, err := a.release(ctx, req.Source, cfg)
 	if err != nil {
 		return plan, err
@@ -359,6 +357,22 @@ func (a *Adapter) Analyze(ctx context.Context, req ports.AnalyzeRequest, sink po
 	doc, err := parseRelease(snap.Plain)
 	if err != nil {
 		return plan, err
+	}
+	wanted := filterParseIndexes(cfg, doc.Entries)
+	if len(wanted) == 0 {
+		return plan, fmt.Errorf("no Packages/Sources indexes match architectures=%v components=%v includeSource=%v: %w", cfg.Architectures, cfg.Components, cfg.IncludeSource, domain.ErrInvalid)
+	}
+	if cfg.IncludeSource {
+		hasSources := false
+		for _, index := range wanted {
+			if _, _, src := baseIndexName(index.Path); src {
+				hasSources = true
+				break
+			}
+		}
+		if !hasSources {
+			return plan, fmt.Errorf("includeSource is true but upstream has no matching Sources indexes: %w", domain.ErrInvalid)
+		}
 	}
 	epochID, err := domain.NewID()
 	if err != nil {
@@ -368,7 +382,8 @@ func (a *Adapter) Analyze(ctx context.Context, req ports.AnalyzeRequest, sink po
 	if err != nil {
 		return plan, err
 	}
-	epoch := domain.Epoch{ID: epochID, SourceID: req.Source.ID, BaseCursor: req.Base, TargetCursor: domain.Cursor{Kind: "apt-release-snapshot-sha256", Value: snap.Cursor}, Status: domain.EpochPlanned, CreatedAt: time.Now(), PublishUnitCount: 1}
+	target := domain.Cursor{Kind: cursorKind, Value: subsetCursorValue(snap.Cursor, cfg)}
+	epoch := domain.Epoch{ID: epochID, SourceID: req.Source.ID, BaseCursor: req.Base, TargetCursor: target, Status: domain.EpochPlanned, CreatedAt: time.Now(), PublishUnitCount: 1}
 	plan.Epoch = epoch
 	plan.PublishUnitCount = 1
 	if err = sink.Begin(ctx, epoch, req.CapsuleID); err != nil {
@@ -380,14 +395,11 @@ func (a *Adapter) Analyze(ctx context.Context, req ports.AnalyzeRequest, sink po
 			_ = sink.Abort(context.Background(), epochID, err)
 		}
 	}()
-	unit := domain.PublishUnit{ID: unitID, EpochID: epochID, SourceID: req.Source.ID, Key: "apt:" + cfg.Suite, Status: domain.PublishWaiting}
+	unit := domain.PublishUnit{ID: unitID, EpochID: epochID, SourceID: req.Source.ID, Key: "apt:" + cfg.Suite, Status: domain.PublishWaiting, MetadataPath: path.Join("dists", cfg.Suite, "Release")}
 	if err = sink.PutPublishUnit(ctx, unit); err != nil {
 		return plan, err
 	}
 	ns := "apt:" + epochID + ":paths"
-	if req.Workset == nil || req.Catalog == nil {
-		return plan, fmt.Errorf("apt analyze requires disk workset and catalog: %w", domain.ErrInvalid)
-	}
 	if err = req.Workset.Reset(ctx, ns); err != nil {
 		return plan, err
 	}
@@ -444,40 +456,9 @@ func (a *Adapter) Analyze(ctx context.Context, req ports.AnalyzeRequest, sink po
 		}
 		return nil
 	}
-	distBase := path.Join("dists", cfg.Suite)
-	if cfg.ReleaseMode == "inrelease" {
-		if err = add(domain.Artifact{LogicalPath: path.Join(distBase, "InRelease"), Size: int64(len(snap.Release)), SHA256: shaHex(snap.Release), UpstreamURL: joinURL(req.Source.UpstreamURL, distBase, "InRelease"), Metadata: true}); err != nil {
-			return plan, err
-		}
-	} else {
-		if err = add(domain.Artifact{LogicalPath: path.Join(distBase, "Release"), Size: int64(len(snap.Release)), SHA256: shaHex(snap.Release), UpstreamURL: joinURL(req.Source.UpstreamURL, distBase, "Release"), Metadata: true}); err != nil {
-			return plan, err
-		}
-		if err = add(domain.Artifact{LogicalPath: path.Join(distBase, "Release.gpg"), Size: int64(len(snap.Signature)), SHA256: shaHex(snap.Signature), UpstreamURL: joinURL(req.Source.UpstreamURL, distBase, "Release.gpg"), Metadata: true}); err != nil {
-			return plan, err
-		}
-	}
-	for _, e := range doc.Entries {
-		logical := path.Join(distBase, e.Path)
-		if err = add(domain.Artifact{LogicalPath: logical, Size: e.Size, SHA256: e.SHA256, UpstreamURL: joinURL(req.Source.UpstreamURL, logical), Metadata: true}); err != nil {
-			return plan, err
-		}
-		if doc.AcquireByHash {
-			byHash := path.Join(path.Dir(logical), "by-hash", "SHA256", e.SHA256)
-			if err = add(domain.Artifact{LogicalPath: byHash, Size: e.Size, SHA256: e.SHA256, UpstreamURL: joinURL(req.Source.UpstreamURL, byHash), Metadata: true}); err != nil {
-				return plan, err
-			}
-		}
-	}
-	for _, index := range pickParseIndexes(doc.Entries) {
-		logical := path.Join(distBase, index.Path)
-		_, needsParse, e := classify(domain.Artifact{LogicalPath: logical, Size: index.Size, SHA256: index.SHA256, Metadata: true})
-		if e != nil {
-			return plan, e
-		}
-		if !needsParse {
-			continue
-		}
+	records := map[string][]string{}
+	for _, index := range wanted {
+		logical := path.Join("dists", cfg.Suite, index.Path)
 		resp, e := common.Do(ctx, a.Client, http.MethodGet, joinURL(req.Source.UpstreamURL, logical), "")
 		if e != nil {
 			return plan, e
@@ -490,8 +471,8 @@ func (a *Adapter) Analyze(ctx context.Context, req ports.AnalyzeRequest, sink po
 			resp.Body.Close()
 			return plan, e
 		}
-		_, pkg, src := baseIndexName(index.Path)
-		e = parseDeb822(dec, func(rec map[string]string) error {
+		base, pkg, src := baseIndexName(index.Path)
+		e = parseDeb822Raw(dec, func(rec map[string]string, raw string) error {
 			if pkg {
 				filename := rec["Filename"]
 				sizeText := rec["Size"]
@@ -507,6 +488,7 @@ func (a *Adapter) Analyze(ctx context.Context, req ports.AnalyzeRequest, sink po
 				if p != filename || strings.HasPrefix(p, "../") || strings.HasPrefix(p, "/") {
 					return domain.ErrInvalid
 				}
+				records[base] = append(records[base], raw)
 				return add(domain.Artifact{LogicalPath: p, Size: size, SHA256: sum, UpstreamURL: joinURL(req.Source.UpstreamURL, p), PackageKey: rec["Package"], Version: rec["Version"]})
 			}
 			if src {
@@ -532,6 +514,7 @@ func (a *Adapter) Analyze(ctx context.Context, req ports.AnalyzeRequest, sink po
 						return x
 					}
 				}
+				records[base] = append(records[base], raw)
 			}
 			return nil
 		})
@@ -546,6 +529,28 @@ func (a *Adapter) Analyze(ctx context.Context, req ports.AnalyzeRequest, sink po
 		if hex.EncodeToString(h.Sum(nil)) != index.SHA256 {
 			return plan, fmt.Errorf("APT index %s sha256 mismatch: %w", index.Path, domain.ErrConflict)
 		}
+	}
+	var generated []releaseEntry
+	for _, rel := range plannedIndexPaths(cfg) {
+		body := renderDeb822File(records[rel])
+		logical := path.Join("dists", cfg.Suite, rel)
+		local, sha, size, e := req.Generated.Put(ctx, epochID, logical, body)
+		if e != nil {
+			return plan, e
+		}
+		if e = add(domain.Artifact{LogicalPath: logical, Size: size, SHA256: sha, LocalSourcePath: local, Metadata: true}); e != nil {
+			return plan, e
+		}
+		generated = append(generated, releaseEntry{Path: rel, Size: size, SHA256: sha})
+	}
+	releaseBody := renderRelease(cfg, time.Now(), generated)
+	releaseLogical := path.Join("dists", cfg.Suite, "Release")
+	local, sha, size, e := req.Generated.Put(ctx, epochID, releaseLogical, releaseBody)
+	if e != nil {
+		return plan, e
+	}
+	if err = add(domain.Artifact{LogicalPath: releaseLogical, Size: size, SHA256: sha, LocalSourcePath: local, Metadata: true}); err != nil {
+		return plan, err
 	}
 	unit.Required = required
 	if err = sink.PutPublishUnit(ctx, unit); err != nil {
@@ -564,9 +569,6 @@ func (a *Adapter) Analyze(ctx context.Context, req ports.AnalyzeRequest, sink po
 
 func shaHex(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 
-func (*Adapter) MaterializeMetadata(context.Context, ports.MetadataRequest) ([]domain.GeneratedFile, error) {
-	return nil, nil
-}
 func (*Adapter) ValidatePublish(_ context.Context, req ports.PublishValidationRequest) error {
 	if req.Unit.Imported != req.Unit.Required {
 		return fmt.Errorf("APT suite publish unit incomplete %d/%d: %w", req.Unit.Imported, req.Unit.Required, domain.ErrConflict)

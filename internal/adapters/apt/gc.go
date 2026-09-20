@@ -2,7 +2,6 @@ package apt
 
 import (
 	"context"
-	"encoding/json"
 	"path"
 	"strings"
 
@@ -17,14 +16,6 @@ func (a *Adapter) ManagedPaths(ctx context.Context, source domain.Source) (ports
 	if err != nil {
 		return nil, err
 	}
-	var policy struct {
-		GCOwnsPool bool `json:"gcOwnsPool"`
-	}
-	if len(source.ConfigJSON) != 0 {
-		if err = json.Unmarshal(source.ConfigJSON, &policy); err != nil {
-			return nil, err
-		}
-	}
 	dist := path.Join("dists", cfg.Suite)
 	return func(logical string) (bool, error) {
 		if err := pack.ValidateLogicalPath(logical); err != nil {
@@ -33,7 +24,7 @@ func (a *Adapter) ManagedPaths(ctx context.Context, source domain.Source) (ports
 		if logical == dist || strings.HasPrefix(logical, dist+"/") {
 			return true, nil
 		}
-		if policy.GCOwnsPool && (logical == "pool" || strings.HasPrefix(logical, "pool/")) {
+		if cfg.GCOwnsPool && (logical == "pool" || strings.HasPrefix(logical, "pool/")) {
 			return true, nil
 		}
 		return false, nil

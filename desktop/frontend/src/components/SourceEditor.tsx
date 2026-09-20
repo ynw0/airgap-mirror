@@ -62,6 +62,16 @@ function coordinatesFrom(config: Record<string, unknown>): Coordinate[] {
   })
 }
 
+function listField(value: unknown, fallback = ''): string {
+  if (Array.isArray(value)) return value.map(v => String(v).trim()).filter(Boolean).join(', ')
+  if (typeof value === 'string') return value
+  return fallback
+}
+
+function parseList(value: string): string[] {
+  return value.split(/[,\s]+/).map(v => v.trim()).filter(Boolean)
+}
+
 export function SourceEditor({ source, busy, onCancel, onSubmit }: Props) {
   const editing = !!source
   const initial = asObject(source?.config)
@@ -74,6 +84,12 @@ export function SourceEditor({ source, busy, onCancel, onSubmit }: Props) {
   const [suite, setSuite] = useState(String(initial.suite ?? 'bookworm'))
   const [releaseMode, setReleaseMode] = useState(String(initial.releaseMode ?? 'inrelease'))
   const [gcOwnsPool, setGcOwnsPool] = useState(initial.gcOwnsPool === true)
+  const [architectures, setArchitectures] = useState(listField(initial.architectures, 'amd64'))
+  const [components, setComponents] = useState(listField(initial.components, 'main'))
+  const [includeSource, setIncludeSource] = useState(initial.includeSource === true)
+  const [signingKeyFile, setSigningKeyFile] = useState(String(initial.signingKeyFile ?? ''))
+  const [platforms, setPlatforms] = useState(listField(initial.platforms))
+  const [includeSdist, setIncludeSdist] = useState(initial.includeSdist === true)
   const [replicationUrl, setReplicationUrl] = useState(String(initial.replicationUrl ?? 'https://replicate.npmjs.com/registry'))
   const [changePageSize, setChangePageSize] = useState(Number(initial.changePageSize ?? 10000))
   const [allDocsPageSize, setAllDocsPageSize] = useState(Number(initial.allDocsPageSize ?? 10000))
@@ -86,7 +102,8 @@ export function SourceEditor({ source, busy, onCancel, onSubmit }: Props) {
   function changeKind(next: Kind) {
     setKind(next)
     if (editing) return
-    if (next === 'apt') { setSuite('bookworm'); setReleaseMode('inrelease'); setGcOwnsPool(false) }
+    if (next === 'apt') { setSuite('bookworm'); setReleaseMode('inrelease'); setGcOwnsPool(false); setArchitectures('amd64'); setComponents('main'); setIncludeSource(false); setSigningKeyFile('') }
+    if (next === 'pypi') { setPlatforms(''); setIncludeSdist(false) }
     if (next === 'npm') { setReplicationUrl('https://replicate.npmjs.com/registry'); setChangePageSize(10000); setAllDocsPageSize(10000) }
     if (next === 'maven-generic') { setInventoryMode('filesystem') }
     if (next === 'maven-central' && coordinates.length === 0) setCoordinates([emptyCoordinate()])
@@ -95,9 +112,17 @@ export function SourceEditor({ source, busy, onCancel, onSubmit }: Props) {
   function config(): unknown {
     switch (kind) {
       case 'apt':
-        return { suite: suite.trim(), releaseMode, gcOwnsPool }
+        return {
+          suite: suite.trim(),
+          releaseMode,
+          gcOwnsPool,
+          architectures: parseList(architectures),
+          components: parseList(components),
+          includeSource,
+          signingKeyFile: signingKeyFile.trim(),
+        }
       case 'pypi':
-        return {}
+        return { platforms: parseList(platforms), includeSdist }
       case 'npm':
         return { replicationUrl: replicationUrl.trim(), changePageSize, allDocsPageSize }
       case 'maven-generic':
@@ -166,6 +191,18 @@ export function SourceEditor({ source, busy, onCancel, onSubmit }: Props) {
         </label>
         <label className="checkbox">gcOwnsPool
           <input type="checkbox" checked={gcOwnsPool} onChange={e => setGcOwnsPool(e.target.checked)} />
+        </label>
+        <label>architectures<input value={architectures} onChange={e => setArchitectures(e.target.value)} placeholder="amd64,all" /></label>
+        <label>components<input value={components} onChange={e => setComponents(e.target.value)} placeholder="main,contrib" /></label>
+        <label className="checkbox">includeSource
+          <input type="checkbox" checked={includeSource} onChange={e => setIncludeSource(e.target.checked)} />
+        </label>
+        <label className="span-2">signingKeyFile<input value={signingKeyFile} onChange={e => setSigningKeyFile(e.target.value)} placeholder="/etc/airgap-mirror/apt.key" /></label>
+      </>}
+      {kind === 'pypi' && <>
+        <label className="span-2">platforms<input value={platforms} onChange={e => setPlatforms(e.target.value)} placeholder="manylinux2014_x86_64,any" /></label>
+        <label className="checkbox">includeSdist
+          <input type="checkbox" checked={includeSdist} onChange={e => setIncludeSdist(e.target.checked)} />
         </label>
       </>}
       {kind === 'npm' && <>

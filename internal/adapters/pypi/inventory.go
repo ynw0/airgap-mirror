@@ -84,8 +84,8 @@ func parseInventoryLink(publicRoot *url.URL, pageURL *url.URL, attrs []xhtml.Att
 
 func (a *Adapter) Inventory(ctx context.Context, req ports.InventoryRequest, sink ports.CatalogBuildSink) (domain.CatalogStats, error) {
 	stats := domain.CatalogStats{SourceID: req.Source.ID}
-	if req.Source.Type != domain.SourcePyPI || req.Source.Provider != Provider {
-		return stats, fmt.Errorf("source must be pypi/%s: %w", Provider, domain.ErrInvalid)
+	if err := a.ValidateConfig(ctx, req.Source); err != nil {
+		return stats, err
 	}
 	repo, err := common.OpenLocalRepository(req.Source.RootPath)
 	if err != nil {

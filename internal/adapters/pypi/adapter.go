@@ -40,7 +40,8 @@ func (a *Adapter) ValidateConfig(ctx context.Context, source domain.Source) erro
 			return fmt.Errorf("%s must be an absolute HTTP(S) URL: %w", name, domain.ErrInvalid)
 		}
 	}
-	return nil
+	_, err := parseConfig(source)
+	return err
 }
 
 func simpleURL(base string, project string) string {
@@ -64,6 +65,10 @@ func parseSerialHeader(resp *http.Response) (int64, error) {
 }
 
 func (a *Adapter) Probe(ctx context.Context, source domain.Source) (domain.UpstreamState, error) {
+	cfg, err := parseConfig(source)
+	if err != nil {
+		return domain.UpstreamState{}, err
+	}
 	resp, err := common.Do(ctx, a.Client, http.MethodGet, simpleURL(source.UpstreamURL, ""), simpleJSON)
 	if err != nil {
 		return domain.UpstreamState{}, err
@@ -73,21 +78,7 @@ func (a *Adapter) Probe(ctx context.Context, source domain.Source) (domain.Upstr
 	if err != nil {
 		return domain.UpstreamState{}, err
 	}
-	return domain.UpstreamState{Cursor: domain.Cursor{Kind: "pypi-serial", Value: strconv.FormatInt(serial, 10)}, ObservedAt: time.Now()}, nil
-}
-
-func baseSerial(c domain.Cursor) (int64, error) {
-	if c.Empty() {
-		return 0, nil
-	}
-	if c.Kind != "pypi-serial" {
-		return 0, fmt.Errorf("expected pypi-serial cursor, got %s: %w", c.Kind, domain.ErrInvalid)
-	}
-	n, err := strconv.ParseInt(c.Value, 10, 64)
-	if err != nil || n < 0 {
-		return 0, fmt.Errorf("invalid PyPI base serial %q: %w", c.Value, domain.ErrInvalid)
-	}
-	return n, nil
+	return domain.UpstreamState{Cursor: subsetCursor(serial, cfg), ObservedAt: time.Now()}, nil
 }
 
 func normalizeProject(name string) string {
@@ -346,7 +337,11 @@ func (a *Adapter) Analyze(ctx context.Context, req ports.AnalyzeRequest, sink po
 	if req.Workset == nil || req.Catalog == nil || req.Generated == nil {
 		return plan, fmt.Errorf("PyPI analyze requires workset, catalog, and generated store: %w", domain.ErrInvalid)
 	}
-	base, err := baseSerial(req.Base)
+	cfg, err := parseConfig(req.Source)
+	if err != nil {
+		return plan, err
+	}
+	base, err := baseSerial(req.Base, cfg)
 	if err != nil {
 		return plan, err
 	}
@@ -379,7 +374,7 @@ func (a *Adapter) Analyze(ctx context.Context, req ports.AnalyzeRequest, sink po
 	if meta.LastSerial != 0 && meta.LastSerial != target {
 		return plan, fmt.Errorf("PyPI root serial header/body mismatch %d/%d: %w", target, meta.LastSerial, domain.ErrConflict)
 	}
-	epoch := domain.Epoch{ID: epochID, SourceID: req.Source.ID, BaseCursor: req.Base, TargetCursor: domain.Cursor{Kind: "pypi-serial", Value: strconv.FormatInt(target, 10)}, Status: domain.EpochPlanned, PublishUnitCount: changed, CreatedAt: time.Now()}
+	epoch := domain.Epoch{ID: epochID, SourceID: req.Source.ID, BaseCursor: req.Base, TargetCursor: subsetCursor(target, cfg), Status: domain.EpochPlanned, PublishUnitCount: changed, CreatedAt: time.Now()}
 	plan.Epoch = epoch
 	plan.PublishUnitCount = changed
 	if err = sink.Begin(ctx, epoch, req.CapsuleID); err != nil {
@@ -427,6 +422,9 @@ func (a *Adapter) Analyze(ctx context.Context, req ports.AnalyzeRequest, sink po
 			view, x := fileViewFrom(file)
 			if x != nil {
 				return x
+			}
+			if !fileWanted(cfg, view.File.Filename) {
+				continue
 			}
 			views = append(views, view)
 			art := domain.Artifact{LogicalPath: view.LogicalPath, Size: file.Size, SHA256: view.SHA256, UpstreamURL: view.File.URL, PublishUnitID: unitID, PackageKey: project}

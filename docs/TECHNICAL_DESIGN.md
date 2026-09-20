@@ -113,8 +113,8 @@ SQLite 不保存制品二进制。
 
 所有 Adapter 通过流式 `PlanSink` 输出 PublishUnit/Artifact，不返回百万级 slice。通用 Planner/Downloader/Pack/Importer/Publisher 不复制到 Adapter。
 
-- APT：权威 Release/InRelease 冻结 Target；解析 Packages/Sources；pool artifact first；签名 metadata last。
-- PyPI：Simple API serial 做变更枚举，project JSON 获取变化项目详情；project 为 PublishUnit。
+- APT：按 `architectures`/`components`/`includeSource` 生成子集 Packages/Release；cursor 为 `apt-subset-v1`（上游 InRelease SHA 与筛选 canonical 的摘要）。上游 InRelease 只用于冻结与解析，不发布。pool artifact first；Agent 在 Release 落地后用 `signingKeyFile` 重签 InRelease/Release.gpg。
+- PyPI：Simple API serial 做变更枚举；`platforms` 精确匹配 wheel platform tag，`includeSdist` 控制 sdist。cursor 为 `pypi-subset-v1`（serial 与筛选 canonical）。project 为 PublishUnit，生成子集 simple 页。
 - npm：replication `_changes` 到冻结 sequence，随后 fetch packument；tarball 验 SRI 并计算内部 SHA-256；package 为 PublishUnit。
 - Maven Generic：只有 provider 提供可枚举 index/manifest/API 时允许 full/incremental；filesystem Inventory 必须显式配置。
 - Maven Central：dependency-set，仅 exact release coordinates；不开放整体 mirror。
@@ -152,7 +152,7 @@ filesystem walk
 
 `execute=true` 仍重新扫描，不直接复用旧 dry-run 结果。执行阶段逐 candidate 再检查 Catalog membership、exclusive root、regular file、size、mtime。Linux 使用 `openat/fstatat/unlinkat` 与 `O_NOFOLLOW`，防止路径在扫描与删除之间被 symlink 替换。
 
-物理 GC 要求 Source root 与其他 Source root 不相同、不嵌套、解析 symlink 后也不重叠。APT `pool/` 可能被多个 suite 共用，只有明确 `gcOwnsPool=true` 才视为该 Source 的 GC ownership。
+物理 GC 要求 Source root 与其他 Source root 不相同、不嵌套、解析 symlink 后也不重叠。APT `pool/` 可能被多个 suite 共用，只有明确 `gcOwnsPool=true` 才视为该 Source 的 GC ownership。APT/PyPI 收窄筛选后被排除的已发布文件不会自动删除，必须显式 GC。
 
 ## 11. Server API v1
 

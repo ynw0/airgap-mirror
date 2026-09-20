@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/openpgp"
+	"golang.org/x/crypto/openpgp/armor"
 	_ "modernc.org/sqlite"
 
 	"github.com/ynw0/airgap-mirror/internal/adapters/apt"
@@ -37,11 +39,20 @@ func TestPackImportPublishEpochComplete(t *testing.T) {
 	store := storesqlite.NewServerStore(db)
 
 	now := time.Now().UTC()
+	keyPath := writeE2ESigningKey(t)
+	cfgJSON, err := json.Marshal(map[string]any{
+		"suite": "bookworm", "releaseMode": "inrelease", "gcOwnsPool": false,
+		"architectures": []string{"amd64"}, "components": []string{"main"},
+		"includeSource": false, "signingKeyFile": keyPath,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	src := domain.Source{
 		ID: mustE2EID(t), Name: "debian", Type: domain.SourceAPT, Provider: apt.Provider,
 		UpstreamURL: "https://deb.debian.org/debian", PublicURL: "https://repo.internal/apt",
 		RootPath: root, Enabled: true,
-		ConfigJSON: json.RawMessage(`{"suite":"bookworm","releaseMode":"inrelease"}`),
+		ConfigJSON: cfgJSON,
 		CreatedAt:  now, UpdatedAt: now,
 	}
 	if err = store.CreateSource(ctx, src); err != nil {
@@ -51,9 +62,9 @@ func TestPackImportPublishEpochComplete(t *testing.T) {
 	epochID, batchID, packID := mustE2EID(t), mustE2EID(t), mustE2EID(t)
 	unitID, artID, metaID := mustE2EID(t), mustE2EID(t), mustE2EID(t)
 	deb := []byte("fake-deb")
-	inrelease := []byte("InRelease-body")
+	release := []byte("Origin: Airgap Mirror\nSuite: bookworm\nArchitectures: amd64\nComponents: main\nAcquire-By-Hash: no\nSHA256:\n")
 	base := domain.Cursor{}
-	target := domain.Cursor{Kind: "apt-release", Value: "frozen-1"}
+	target := domain.Cursor{Kind: "apt-subset-v1", Value: "frozen-1"}
 
 	packPath := filepath.Join(staging, "000001.agp")
 	w, err := pack.Create(packPath, domain.PackHeader{PackID: packID, EpochID: epochID, BatchID: batchID})
@@ -71,10 +82,10 @@ func TestPackImportPublishEpochComplete(t *testing.T) {
 	}
 	meta := domain.Artifact{
 		ID: metaID, EpochID: epochID, SourceID: src.ID, PublishUnitID: unitID,
-		LogicalPath: "dists/bookworm/InRelease", Size: int64(len(inrelease)), SHA256: shaHex(string(inrelease)),
+		LogicalPath: "dists/bookworm/Release", Size: int64(len(release)), SHA256: shaHex(string(release)),
 		Operation: domain.ArtifactAdd, Metadata: true,
 	}
-	metaLoc, err := w.Append(ctx, domain.PackEntry{Artifact: meta}, bytes.NewReader(inrelease))
+	metaLoc, err := w.Append(ctx, domain.PackEntry{Artifact: meta}, bytes.NewReader(release))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +117,7 @@ func TestPackImportPublishEpochComplete(t *testing.T) {
 	if err = pack.PutManifestMeta(ctx, mdb, "batch_id", batchID); err != nil {
 		t.Fatal(err)
 	}
-	unit := domain.PublishUnit{ID: unitID, EpochID: epochID, SourceID: src.ID, Key: "bookworm", Required: 2, MetadataPath: "dists/bookworm/InRelease"}
+	unit := domain.PublishUnit{ID: unitID, EpochID: epochID, SourceID: src.ID, Key: "bookworm", Required: 2, MetadataPath: "dists/bookworm/Release"}
 	if err = pack.PutPublishUnit(ctx, mdb, unit); err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +137,7 @@ func TestPackImportPublishEpochComplete(t *testing.T) {
 
 	desc := domain.BatchDescriptor{
 		SchemaVersion: 1, SourceID: src.ID, EpochID: epochID, BatchID: batchID,
-		BatchSequence: 1, EpochTotalBytes: int64(len(deb) + len(inrelease)), EpochTotalObjects: 2,
+		BatchSequence: 1, EpochTotalBytes: int64(len(deb) + len(release)), EpochTotalObjects: 2,
 		EpochTotalBatches: 1, EpochPublishUnitCount: 1, BatchBytes: packSize, BatchObjects: 2,
 		BaseCursor: base, TargetCursor: target, ManifestSHA256: manifestSHA, ManifestSize: manifestSize,
 		Packs:     []domain.PackSpec{{ID: packID, Sequence: 1, Size: packSize, SHA256: packSHA, EntryCount: 2}},
@@ -179,14 +190,21 @@ func TestPackImportPublishEpochComplete(t *testing.T) {
 	if !bytes.Equal(gotDeb, deb) {
 		t.Fatalf("artifact content mismatch")
 	}
-	gotRel, err := os.ReadFile(filepath.Join(root, "dists", "bookworm", "InRelease"))
+	gotRel, err := os.ReadFile(filepath.Join(root, "dists", "bookworm", "Release"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(gotRel, inrelease) {
-		t.Fatalf("metadata published mismatch")
+	if !bytes.Equal(gotRel, release) {
+		t.Fatalf("unsigned Release published mismatch")
 	}
-	staged := filepath.Join(root, ".airgap-staging", epochID, unitID, "dists", "bookworm", "InRelease")
+	gotIn, err := os.ReadFile(filepath.Join(root, "dists", "bookworm", "InRelease"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(gotIn, []byte("BEGIN PGP SIGNED MESSAGE")) || !bytes.Contains(gotIn, release) {
+		t.Fatalf("InRelease must be operator-signed Release, got %q", gotIn)
+	}
+	staged := filepath.Join(root, ".airgap-staging", epochID, unitID, "dists", "bookworm", "Release")
 	if _, err = os.Stat(staged); err == nil {
 		t.Fatal("staged metadata should be published away")
 	}
@@ -204,9 +222,33 @@ func TestPackImportPublishEpochComplete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !state.LiveCursor.Equal(target) || state.ActiveEpochID != "" || state.LiveObjects != 2 {
+	if !state.LiveCursor.Equal(target) || state.ActiveEpochID != "" || state.LiveObjects != 3 {
 		t.Fatalf("source state after complete: %+v", state)
 	}
+}
+
+func writeE2ESigningKey(t *testing.T) string {
+	t.Helper()
+	entity, err := openpgp.NewEntity("e2e", "", "e2e@example", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	w, err := armor.Encode(&buf, openpgp.PrivateKeyType, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = entity.SerializePrivate(w, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "apt.key")
+	if err = os.WriteFile(path, buf.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func mustE2EID(t *testing.T) string {

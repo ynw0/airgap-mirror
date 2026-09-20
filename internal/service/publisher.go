@@ -1,7 +1,10 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -110,6 +113,21 @@ func (p PublisherService) PublishReady(ctx context.Context, epochID string) erro
 				return fmt.Errorf("publish %s: %w", m.LogicalPath, e)
 			}
 		}
+		if p.Registry != nil {
+			a, e := p.Registry.Get(source.Type, source.Provider)
+			if e != nil {
+				return e
+			}
+			files, e := a.MaterializeMetadata(ctx, ports.MetadataRequest{Source: source, Epoch: ep, Unit: u})
+			if e != nil {
+				return fmt.Errorf("materialize metadata for %s: %w", u.Key, e)
+			}
+			for _, f := range files {
+				if e = p.publishGenerated(ctx, source, f); e != nil {
+					return fmt.Errorf("publish generated %s: %w", f.LogicalPath, e)
+				}
+			}
+		}
 		if e = p.Store.MarkPublished(ctx, u.ID, p.now()); e != nil {
 			return e
 		}
@@ -182,4 +200,28 @@ func (p PublisherService) publishMetadata(ctx context.Context, source domain.Sou
 		return stageErr
 	}
 	return p.Catalog.Upsert(ctx, domain.CatalogEntry{SourceID: m.SourceID, LogicalPath: m.LogicalPath, Size: m.Size, SHA256: m.SHA256, PackageKey: m.PackageKey, Version: m.Version, Attributes: m.Attributes, UpdatedAt: p.now()})
+}
+
+func (p PublisherService) publishGenerated(ctx context.Context, source domain.Source, f domain.GeneratedFile) error {
+	if f.LogicalPath == "" {
+		return fmt.Errorf("generated metadata path is required: %w", domain.ErrInvalid)
+	}
+	if f.Size == 0 {
+		f.Size = int64(len(f.Content))
+	}
+	if int64(len(f.Content)) != f.Size {
+		return fmt.Errorf("generated metadata size mismatch: %w", domain.ErrConflict)
+	}
+	if f.SHA256 == "" {
+		sum := sha256.Sum256(f.Content)
+		f.SHA256 = hex.EncodeToString(sum[:])
+	}
+	target, err := safeTarget(source.RootPath, f.LogicalPath)
+	if err != nil {
+		return err
+	}
+	if _, err = writeVerified(source.RootPath, target, f.Size, f.SHA256, bytes.NewReader(f.Content), true); err != nil {
+		return err
+	}
+	return p.Catalog.Upsert(ctx, domain.CatalogEntry{SourceID: source.ID, LogicalPath: f.LogicalPath, Size: f.Size, SHA256: f.SHA256, UpdatedAt: p.now()})
 }
