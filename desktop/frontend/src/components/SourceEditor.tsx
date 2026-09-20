@@ -19,11 +19,11 @@ type Props = {
 }
 
 const kinds: Array<{ id: Kind; label: string; type: SourceType; provider: string }> = [
-  { id: 'apt', label: 'APT', type: 'apt', provider: 'apt-generic' },
+  { id: 'apt', label: 'APT 软件源', type: 'apt', provider: 'apt-generic' },
   { id: 'pypi', label: 'PyPI', type: 'pypi', provider: 'pypi' },
   { id: 'npm', label: 'npm', type: 'npm', provider: 'npmjs' },
-  { id: 'maven-generic', label: 'Maven Generic', type: 'maven', provider: 'maven-generic' },
-  { id: 'maven-central', label: 'Maven Central', type: 'maven', provider: 'maven-central' },
+  { id: 'maven-generic', label: 'Maven 通用仓库', type: 'maven', provider: 'maven-generic' },
+  { id: 'maven-central', label: 'Maven Central 依赖集', type: 'maven', provider: 'maven-central' },
 ]
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -31,7 +31,7 @@ function asObject(value: unknown): Record<string, unknown> {
     try {
       const parsed = JSON.parse(value)
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, unknown>
-    } catch { /* 非 JSON 字符串按空对象处理，提交时由 Agent ValidateConfig 拒绝 */ }
+    } catch { /* 非 JSON 字符串按空对象处理，提交时由代理校验拒绝 */ }
     return {}
   }
   if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>
@@ -160,68 +160,68 @@ export function SourceEditor({ source, busy, onCancel, onSubmit }: Props) {
   return <div className="card source-editor">
     <div className="card-title">
       <span>{editing ? '编辑源' : '新建源'}</span>
-      {source ? <code>{source.id}</code> : <span>提交后由 Agent 分配 ID</span>}
+      {source ? <code>{source.id}</code> : <span>提交后由内网代理分配编号</span>}
     </div>
     <div className="form-grid source-form">
       <label>名称<input value={name} onChange={e => setName(e.target.value)} /></label>
       <label>类型
         <select value={kind} onChange={e => changeKind(e.target.value as Kind)}>
-          {kinds.map(k => <option key={k.id} value={k.id}>{k.label} · {k.provider}</option>)}
+          {kinds.map(k => <option key={k.id} value={k.id}>{k.label}</option>)}
         </select>
       </label>
       <label className="checkbox">启用
         <input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} />
       </label>
-      <label className="span-2">上游 URL<input value={upstreamUrl} onChange={e => setUpstreamUrl(e.target.value)} placeholder={
+      <label className="span-2">上游地址<input value={upstreamUrl} onChange={e => setUpstreamUrl(e.target.value)} placeholder={
         kind === 'apt' ? 'https://deb.debian.org/debian' :
         kind === 'pypi' ? 'https://pypi.org/simple' :
         kind === 'npm' ? 'https://registry.npmjs.org' :
         kind === 'maven-central' ? 'https://repo.maven.apache.org/maven2' :
         'https://upstream.example/repository'
       } /></label>
-      <label>仓库 rootPath<input value={rootPath} onChange={e => setRootPath(e.target.value)} placeholder="/srv/mirror/..." /></label>
-      <label className="span-2">内网 publicUrl<input value={publicUrl} onChange={e => setPublicUrl(e.target.value)} placeholder="https://repo.internal/..." /></label>
+      <label>仓库目录<input value={rootPath} onChange={e => setRootPath(e.target.value)} placeholder="/srv/mirror/..." /></label>
+      <label className="span-2">内网访问地址<input value={publicUrl} onChange={e => setPublicUrl(e.target.value)} placeholder="https://repo.internal/..." /></label>
       {kind === 'apt' && <>
-        <label>suite<input value={suite} onChange={e => setSuite(e.target.value)} /></label>
-        <label>releaseMode
+        <label>发行版套件<input value={suite} onChange={e => setSuite(e.target.value)} placeholder="bookworm" /></label>
+        <label>签名方式
           <select value={releaseMode} onChange={e => setReleaseMode(e.target.value)}>
-            <option value="inrelease">inrelease</option>
-            <option value="detached">detached</option>
+            <option value="inrelease">内嵌签名</option>
+            <option value="detached">分离签名</option>
           </select>
         </label>
-        <label className="checkbox">gcOwnsPool
+        <label className="checkbox">允许回收软件包目录
           <input type="checkbox" checked={gcOwnsPool} onChange={e => setGcOwnsPool(e.target.checked)} />
         </label>
-        <label>architectures<input value={architectures} onChange={e => setArchitectures(e.target.value)} placeholder="amd64,all" /></label>
-        <label>components<input value={components} onChange={e => setComponents(e.target.value)} placeholder="main,contrib" /></label>
-        <label className="checkbox">includeSource
+        <label>CPU 架构<input value={architectures} onChange={e => setArchitectures(e.target.value)} placeholder="amd64,all" /></label>
+        <label>组件<input value={components} onChange={e => setComponents(e.target.value)} placeholder="main,contrib" /></label>
+        <label className="checkbox">包含源码包
           <input type="checkbox" checked={includeSource} onChange={e => setIncludeSource(e.target.checked)} />
         </label>
-        <label className="span-2">signingKeyFile<input value={signingKeyFile} onChange={e => setSigningKeyFile(e.target.value)} placeholder="/etc/airgap-mirror/apt.key" /></label>
+        <label className="span-2">签名私钥路径<input value={signingKeyFile} onChange={e => setSigningKeyFile(e.target.value)} placeholder="/etc/airgap-mirror/apt.key" /></label>
       </>}
       {kind === 'pypi' && <>
-        <label className="span-2">platforms<input value={platforms} onChange={e => setPlatforms(e.target.value)} placeholder="manylinux2014_x86_64,any" /></label>
-        <label className="checkbox">includeSdist
+        <label className="span-2">平台标签<input value={platforms} onChange={e => setPlatforms(e.target.value)} placeholder="manylinux2014_x86_64,any" /></label>
+        <label className="checkbox">包含源码分发包
           <input type="checkbox" checked={includeSdist} onChange={e => setIncludeSdist(e.target.checked)} />
         </label>
       </>}
       {kind === 'npm' && <>
-        <label className="span-2">replicationUrl<input value={replicationUrl} onChange={e => setReplicationUrl(e.target.value)} /></label>
-        <label>changePageSize<input type="number" min={1} max={10000} value={changePageSize} onChange={e => setChangePageSize(Number(e.target.value))} /></label>
-        <label>allDocsPageSize<input type="number" min={1} max={10000} value={allDocsPageSize} onChange={e => setAllDocsPageSize(Number(e.target.value))} /></label>
+        <label className="span-2">变更流地址<input value={replicationUrl} onChange={e => setReplicationUrl(e.target.value)} /></label>
+        <label>变更分页大小<input type="number" min={1} max={10000} value={changePageSize} onChange={e => setChangePageSize(Number(e.target.value))} /></label>
+        <label>全量分页大小<input type="number" min={1} max={10000} value={allDocsPageSize} onChange={e => setAllDocsPageSize(Number(e.target.value))} /></label>
       </>}
       {kind === 'maven-generic' && <>
-        <label className="span-2">indexUrl<input value={indexUrl} onChange={e => setIndexUrl(e.target.value)} placeholder="https://upstream.example/mirror-index.ndjson" /></label>
-        <label>inventoryMode
+        <label className="span-2">索引地址<input value={indexUrl} onChange={e => setIndexUrl(e.target.value)} placeholder="https://upstream.example/mirror-index.ndjson" /></label>
+        <label>清点方式
           <select value={inventoryMode} onChange={e => setInventoryMode(e.target.value)}>
-            <option value="filesystem">filesystem</option>
+            <option value="filesystem">扫描文件系统</option>
           </select>
         </label>
       </>}
     </div>
     {kind === 'maven-central' && <div className="coord-block">
-      <div className="card-title"><span>dependency-set coordinates</span><button type="button" onClick={() => setCoordinates(prev => [...prev, emptyCoordinate()])}>添加坐标</button></div>
-      <div className="table-wrap"><table><thead><tr><th>groupId</th><th>artifactId</th><th>version</th><th>packaging</th><th>classifier</th><th></th></tr></thead>
+      <div className="card-title"><span>依赖坐标</span><button type="button" onClick={() => setCoordinates(prev => [...prev, emptyCoordinate()])}>添加坐标</button></div>
+      <div className="table-wrap"><table><thead><tr><th>组织</th><th>构件</th><th>版本</th><th>包装</th><th>分类器</th><th></th></tr></thead>
         <tbody>{coordinates.map((c, i) => <tr key={i}>
           <td><input value={c.groupId} onChange={e => setCoordinates(prev => prev.map((x, n) => n === i ? { ...x, groupId: e.target.value } : x))} /></td>
           <td><input value={c.artifactId} onChange={e => setCoordinates(prev => prev.map((x, n) => n === i ? { ...x, artifactId: e.target.value } : x))} /></td>

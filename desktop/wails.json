@@ -10,9 +10,9 @@
   "wailsjsdir": "frontend/wailsjs",
   "info": {
     "companyName": "",
-    "productName": "Airgap Mirror",
+    "productName": "隔网镜像",
     "productVersion": "0.1.0",
     "copyright": "",
-    "comments": "Air-gapped developer package mirror synchronization client"
+    "comments": "离线软件源同步客户端"
   }
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { app } from '../backend'
-import { errorText, formatBytes, formatCount, formatDate, shortID } from '../format'
+import { errorText, formatBytes, formatCount, formatDate, formatJobKind, formatStatus, shortID } from '../format'
 import type { AgentOverview, GCCandidatesPage, MaintenanceJob } from '../types'
 
 type Props = { overview: AgentOverview | null }
@@ -73,7 +73,7 @@ export function MaintenancePanel({ overview }: Props) {
     setBusy(true); setMessage('')
     try {
       const job = await app().StartInventory(sourceID)
-      setSelectedJobID(job.id); setCandidates(null); setMessage(`Inventory 已创建：${shortID(job.id)}`)
+      setSelectedJobID(job.id); setCandidates(null); setMessage(`清点任务已创建：${shortID(job.id)}`)
       await refreshJobs()
     } catch (e) { setMessage(errorText(e)) }
     finally { setBusy(false) }
@@ -83,19 +83,19 @@ export function MaintenancePanel({ overview }: Props) {
     if (!sourceID) return
     if (execute) {
       if (!selectedJob || selectedJob.kind !== 'GC' || selectedJob.status !== 'COMPLETED' || selectedJob.execute) {
-        setMessage('必须先选择一个已完成的 GC 预览任务。')
+        setMessage('必须先选择一个已完成的回收预览任务。')
         return
       }
       const count = candidates?.stats.objects ?? selectedJob.candidateObjects
       const bytes = candidates?.stats.bytes ?? selectedJob.candidateBytes
-      const ok = window.confirm(`将重新扫描并物理删除当前仍未被 Catalog 引用的文件。\n上次预览：${formatCount(count)} 个对象 / ${formatBytes(bytes)}。\n\n确定继续？`)
+      const ok = window.confirm(`将重新扫描并物理删除当前仍未被目录引用的文件。\n上次预览：${formatCount(count)} 个对象 / ${formatBytes(bytes)}。\n\n确定继续？`)
       if (!ok) return
     }
     setBusy(true); setMessage('')
     try {
       const job = await app().StartGC(sourceID, execute)
       setSelectedJobID(job.id); setCandidates(null)
-      setMessage(execute ? `物理 GC 已创建：${shortID(job.id)}` : `GC 预览已创建：${shortID(job.id)}`)
+      setMessage(execute ? `物理回收任务已创建：${shortID(job.id)}` : `回收预览已创建：${shortID(job.id)}`)
       await refreshJobs()
     } catch (e) { setMessage(errorText(e)) }
     finally { setBusy(false) }
@@ -130,15 +130,15 @@ export function MaintenancePanel({ overview }: Props) {
 
   return <>
     <div className="card">
-      <div className="card-title"><span>维护 / Reconcile</span><span>Inventory 与物理 GC 均在内网 Agent 执行</span></div>
+      <div className="card-title"><span>维护</span><span>清点与物理回收均在内网代理执行</span></div>
       <div className="form-grid">
-        <label>Source<select value={sourceID} onChange={e => setSourceID(e.target.value)} disabled={!overview || busy}>
-          {(overview?.sources ?? []).map(x => <option key={x.source.id} value={x.source.id}>{x.source.name} · {x.source.type}/{x.source.provider}</option>)}
+        <label>源<select value={sourceID} onChange={e => setSourceID(e.target.value)} disabled={!overview || busy}>
+          {(overview?.sources ?? []).map(x => <option key={x.source.id} value={x.source.id}>{x.source.name}</option>)}
         </select></label>
-        <div className="span-2"><p>Inventory 在独立临时 Catalog 中完整重建，成功后才原子替换 live Catalog。GC 默认只生成候选，不删除文件。</p>{source?.source.type === 'apt' && <small>APT 默认不清理共享 pool/；仅当 Source config 设置 gcOwnsPool=true 时，pool 才属于物理 GC 范围。</small>}</div>
+        <div className="span-2"><p>清点会在临时索引中完整重建，成功后才替换线上目录。回收默认只列出候选，不删除文件。</p>{source?.source.type === 'apt' && <small>APT 默认不清理共享软件包目录；仅当源配置勾选「允许回收软件包目录」时才会物理删除。</small>}</div>
         <div className="button-row align-end">
           <button disabled={!sourceID || !!activeJob || busy} onClick={startInventory}>重新清点</button>
-          <button disabled={!sourceID || !!activeJob || busy} onClick={() => startGC(false)}>GC 预览</button>
+          <button disabled={!sourceID || !!activeJob || busy} onClick={() => startGC(false)}>回收预览</button>
           {activeJob && <button className="danger-ghost" disabled={busy} onClick={cancelJob}>取消任务</button>}
           <button disabled={!sourceID || busy} onClick={refreshJobs}>刷新</button>
         </div>
@@ -146,30 +146,30 @@ export function MaintenancePanel({ overview }: Props) {
     </div>
 
     <div className="card table-card">
-      <div className="card-title"><span>Maintenance Jobs</span><span>{jobs.length ? `${jobs.length} 条` : '暂无记录'}</span></div>
+      <div className="card-title"><span>维护任务</span><span>{jobs.length ? `${jobs.length} 条` : '暂无记录'}</span></div>
       <div className="table-wrap"><table><thead><tr><th>任务</th><th>类型</th><th>状态</th><th>扫描</th><th>候选</th><th>实际删除</th><th>时间</th><th></th></tr></thead>
         <tbody>{jobs.length ? jobs.map(job => <tr key={job.id}>
           <td><code>{shortID(job.id)}</code>{job.errorText && <small className="clip">{job.errorText}</small>}</td>
-          <td>{job.kind}{job.kind === 'GC' && <small>{job.execute ? 'physical execute' : 'dry-run'}</small>}</td>
-          <td><span className={statusClass(job.status)}>{job.status}</span></td>
+          <td>{formatJobKind(job.kind)}{job.kind === 'GC' && <small>{job.execute ? '物理删除' : '仅预览'}</small>}</td>
+          <td><span className={statusClass(job.status)}>{formatStatus(job.status)}</span></td>
           <td>{formatCount(job.scannedObjects)}<small>{formatBytes(job.scannedBytes)}</small></td>
           <td>{job.kind === 'GC' ? <>{formatCount(job.candidateObjects)}<small>{formatBytes(job.candidateBytes)}</small></> : '—'}</td>
           <td>{job.kind === 'GC' && job.execute ? <>{formatCount(job.affectedObjects)}<small>{formatBytes(job.affectedBytes)}</small></> : '—'}</td>
           <td>{formatDate(job.createdAt)}<small>{job.completedAt ? `完成 ${formatDate(job.completedAt)}` : job.startedAt ? `开始 ${formatDate(job.startedAt)}` : ''}</small></td>
           <td><div className="button-row">{job.kind === 'GC' && terminal(job) && job.tempCatalogPath && <button disabled={busy} onClick={() => showCandidates(job)}>候选</button>}{job.kind === 'GC' && job.status === 'COMPLETED' && !job.execute && <button className="danger-ghost" disabled={busy || !!activeJob} onClick={() => { setSelectedJobID(job.id); void showCandidates(job).then(() => undefined) }}>选择预览</button>}</div></td>
-        </tr>) : <tr><td colSpan={8} className="empty">选择 Source 后显示维护任务。</td></tr>}</tbody>
+        </tr>) : <tr><td colSpan={8} className="empty">选择源后显示维护任务。</td></tr>}</tbody>
       </table></div>
     </div>
 
     {selectedJob?.kind === 'GC' && selectedJob.status === 'COMPLETED' && !selectedJob.execute && <div className="card">
-      <div className="card-title"><span>GC 预览操作</span><span>{shortID(selectedJob.id)}</span></div>
-      <div className="button-row"><button className="danger-ghost" disabled={busy || !!activeJob} onClick={() => startGC(true)}>重新扫描并执行物理删除</button><p>执行任务不会直接复用旧候选；Agent 会重新扫描、重新检查 Catalog/mtime/size，再逐文件安全删除。</p></div>
+      <div className="card-title"><span>回收预览操作</span><span>{shortID(selectedJob.id)}</span></div>
+      <div className="button-row"><button className="danger-ghost" disabled={busy || !!activeJob} onClick={() => startGC(true)}>重新扫描并执行物理删除</button><p>执行任务不会直接复用旧候选；代理会重新扫描、重新检查目录归属和文件时间大小，再逐文件安全删除。</p></div>
     </div>}
 
     {candidates && <div className="card table-card">
-      <div className="card-title"><span>GC Candidates</span><span>{formatCount(candidates.stats.objects)} · {formatBytes(candidates.stats.bytes)}</span></div>
-      <div className="table-wrap"><table><thead><tr><th>Logical Path</th><th>Size</th><th>扫描时修改时间</th></tr></thead><tbody>
-        {candidates.items.length ? candidates.items.map(item => <tr key={item.logicalPath}><td><code>{item.logicalPath}</code></td><td>{formatBytes(item.size)}</td><td>{new Date(item.modTimeUnixNano / 1_000_000).toLocaleString()}</td></tr>) : <tr><td colSpan={3} className="empty">没有 GC 候选。</td></tr>}
+      <div className="card-title"><span>回收候选</span><span>{formatCount(candidates.stats.objects)} · {formatBytes(candidates.stats.bytes)}</span></div>
+      <div className="table-wrap"><table><thead><tr><th>路径</th><th>大小</th><th>扫描时修改时间</th></tr></thead><tbody>
+        {candidates.items.length ? candidates.items.map(item => <tr key={item.logicalPath}><td><code>{item.logicalPath}</code></td><td>{formatBytes(item.size)}</td><td>{new Date(item.modTimeUnixNano / 1_000_000).toLocaleString()}</td></tr>) : <tr><td colSpan={3} className="empty">没有回收候选。</td></tr>}
       </tbody></table></div>
       {candidates.next && <div className="button-row" style={{ padding: 14 }}><button disabled={busy || !selectedJob} onClick={() => selectedJob && showCandidates(selectedJob, true)}>加载更多</button></div>}
     </div>}
