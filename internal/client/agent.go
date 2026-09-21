@@ -44,7 +44,7 @@ func NewAgent(baseURL, token string, httpClient *http.Client) (*AgentClient, err
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	u, err := url.ParseRequestURI(baseURL)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return nil, fmt.Errorf("agent URL must be absolute HTTP(S): %w", domain.ErrInvalid)
+		return nil, fmt.Errorf("代理地址必须是绝对 HTTP(S): %w", domain.ErrInvalid)
 	}
 	if httpClient == nil {
 		httpClient = http.DefaultClient
@@ -80,7 +80,7 @@ func mapStatus(status int, message string) error {
 	default:
 		kind = fmt.Errorf("agent http status %d", status)
 	}
-	return fmt.Errorf("agent: %s: %w", message, kind)
+	return fmt.Errorf("代理: %s: %w", message, kind)
 }
 
 func (c *AgentClient) do(req *http.Request) (*http.Response, error) {
@@ -161,7 +161,7 @@ func (c *AgentClient) CreateSource(ctx context.Context, src domain.Source) (doma
 
 func (c *AgentClient) UpdateSource(ctx context.Context, src domain.Source) (domain.Source, error) {
 	if src.ID == "" {
-		return domain.Source{}, fmt.Errorf("source id is required: %w", domain.ErrInvalid)
+		return domain.Source{}, fmt.Errorf("必须提供源编号: %w", domain.ErrInvalid)
 	}
 	var out domain.Source
 	err := c.jsonRequest(ctx, http.MethodPut, "/api/v1/sources/"+url.PathEscape(src.ID), src, &out)
@@ -170,7 +170,7 @@ func (c *AgentClient) UpdateSource(ctx context.Context, src domain.Source) (doma
 
 func (c *AgentClient) DeleteSource(ctx context.Context, sourceID string) error {
 	if sourceID == "" {
-		return fmt.Errorf("source id is required: %w", domain.ErrInvalid)
+		return fmt.Errorf("必须提供源编号: %w", domain.ErrInvalid)
 	}
 	return c.jsonRequest(ctx, http.MethodDelete, "/api/v1/sources/"+url.PathEscape(sourceID), nil, nil)
 }
@@ -221,7 +221,7 @@ func (c *AgentClient) DownloadState(ctx context.Context, exportName, destination
 		return fmt.Errorf("invalid State Capsule export name: %w", domain.ErrInvalid)
 	}
 	if destination == "" {
-		return fmt.Errorf("State Capsule destination is required: %w", domain.ErrInvalid)
+		return fmt.Errorf("必须指定状态胶囊保存位置: %w", domain.ErrInvalid)
 	}
 	req, err := c.newRequest(ctx, http.MethodGet, "/api/v1/state/exports/"+url.PathEscape(exportName), nil)
 	if err != nil {

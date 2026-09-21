@@ -50,7 +50,7 @@ declare global {
 
 export function app(): AppBridge {
   const bridge = window.go?.main?.App
-  if (!bridge) throw new Error('Wails App bridge is unavailable')
+  if (!bridge) throw new Error('桌面桥接不可用')
   return bridge
 }
 

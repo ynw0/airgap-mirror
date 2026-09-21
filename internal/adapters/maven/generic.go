@@ -33,7 +33,7 @@ type genericConfig struct {
 func parseGenericConfig(source domain.Source) (genericConfig, error) {
 	var cfg genericConfig
 	if err := json.Unmarshal(source.ConfigJSON, &cfg); err != nil {
-		return cfg, fmt.Errorf("decode Maven generic config: %w", err)
+		return cfg, fmt.Errorf("解析 Maven 通用配置失败: %w", err)
 	}
 	cfg.IndexURL = strings.TrimSpace(cfg.IndexURL)
 	if err := validateHTTPURL("indexUrl", cfg.IndexURL); err != nil {
@@ -45,7 +45,7 @@ func parseGenericConfig(source domain.Source) (genericConfig, error) {
 func (a *GenericAdapter) ValidateConfig(ctx context.Context, source domain.Source) error {
 	_ = ctx
 	if source.Type != domain.SourceMaven || source.Provider != GenericProvider {
-		return fmt.Errorf("source must be maven/%s: %w", GenericProvider, domain.ErrInvalid)
+		return fmt.Errorf("源类型必须是 maven/%s: %w", GenericProvider, domain.ErrInvalid)
 	}
 	if err := validateHTTPURL("upstreamUrl", source.UpstreamURL); err != nil {
 		return err

@@ -26,21 +26,21 @@ func loadSigningEntity(keyFile string) (*openpgp.Entity, error) {
 	}
 	f, err := os.Open(keyFile)
 	if err != nil {
-		return nil, fmt.Errorf("open signingKeyFile: %w", err)
+		return nil, fmt.Errorf("打开 signingKeyFile 失败: %w", err)
 	}
 	defer f.Close()
 	entities, err := openpgp.ReadArmoredKeyRing(f)
 	if err != nil {
 		if _, seekErr := f.Seek(0, 0); seekErr != nil {
-			return nil, fmt.Errorf("read signingKeyFile: %w", err)
+			return nil, fmt.Errorf("读取 signingKeyFile 失败: %w", err)
 		}
 		entities, err = openpgp.ReadKeyRing(f)
 		if err != nil {
-			return nil, fmt.Errorf("parse signingKeyFile: %w", err)
+			return nil, fmt.Errorf("解析 signingKeyFile 失败: %w", err)
 		}
 	}
 	if len(entities) != 1 {
-		return nil, fmt.Errorf("signingKeyFile must contain exactly one OpenPGP key: %w", domain.ErrInvalid)
+		return nil, fmt.Errorf("signingKeyFile 必须恰好包含一把 OpenPGP 密钥: %w", domain.ErrInvalid)
 	}
 	entity := entities[0]
 	if err = assertUsablePrivateKey(entity); err != nil {
@@ -51,14 +51,14 @@ func loadSigningEntity(keyFile string) (*openpgp.Entity, error) {
 
 func assertUsablePrivateKey(entity *openpgp.Entity) error {
 	if entity.PrivateKey == nil {
-		return fmt.Errorf("signingKeyFile does not contain a private key: %w", domain.ErrInvalid)
+		return fmt.Errorf("signingKeyFile 不含私钥: %w", domain.ErrInvalid)
 	}
 	if entity.PrivateKey.Encrypted {
-		return fmt.Errorf("encrypted signing keys are rejected: %w", domain.ErrInvalid)
+		return fmt.Errorf("拒绝加密的签名私钥: %w", domain.ErrInvalid)
 	}
 	for _, sub := range entity.Subkeys {
 		if sub.PrivateKey != nil && sub.PrivateKey.Encrypted {
-			return fmt.Errorf("encrypted signing keys are rejected: %w", domain.ErrInvalid)
+			return fmt.Errorf("拒绝加密的签名私钥: %w", domain.ErrInvalid)
 		}
 	}
 	return nil
@@ -76,7 +76,7 @@ func signingPrivateKey(entity *openpgp.Entity) (*packet.PrivateKey, error) {
 			return sub.PrivateKey, nil
 		}
 	}
-	return nil, fmt.Errorf("signingKeyFile has no usable signing private key: %w", domain.ErrInvalid)
+	return nil, fmt.Errorf("signingKeyFile 没有可用的签名私钥: %w", domain.ErrInvalid)
 }
 
 func clearSignRelease(entity *openpgp.Entity, release []byte) ([]byte, error) {
@@ -113,7 +113,7 @@ func (a *Adapter) MaterializeMetadata(ctx context.Context, req ports.MetadataReq
 		return nil, err
 	}
 	if strings.TrimSpace(req.Source.RootPath) == "" {
-		return nil, fmt.Errorf("apt signing requires source rootPath: %w", domain.ErrInvalid)
+		return nil, fmt.Errorf("APT 签名需要 source rootPath: %w", domain.ErrInvalid)
 	}
 	entity, err := loadSigningEntity(cfg.SigningKeyFile)
 	if err != nil {

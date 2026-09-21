@@ -55,31 +55,31 @@ func safeMavenToken(v string, allowDot bool) bool {
 
 func validateCoordinate(c centralCoordinate) error {
 	if c.GroupID == "" || strings.TrimSpace(c.GroupID) != c.GroupID {
-		return fmt.Errorf("Maven Central coordinate missing groupId: %w", domain.ErrInvalid)
+		return fmt.Errorf("Maven Central 坐标缺少 groupId: %w", domain.ErrInvalid)
 	}
 	for _, segment := range strings.Split(c.GroupID, ".") {
 		if !safeMavenToken(segment, false) {
-			return fmt.Errorf("invalid Maven groupId %q: %w", c.GroupID, domain.ErrInvalid)
+			return fmt.Errorf("Maven groupId %q 无效: %w", c.GroupID, domain.ErrInvalid)
 		}
 	}
 	if !safeMavenToken(c.ArtifactID, true) {
-		return fmt.Errorf("invalid Maven artifactId %q: %w", c.ArtifactID, domain.ErrInvalid)
+		return fmt.Errorf("Maven artifactId %q 无效: %w", c.ArtifactID, domain.ErrInvalid)
 	}
 	if !safeMavenToken(c.Version, true) {
-		return fmt.Errorf("invalid Maven version %q: %w", c.Version, domain.ErrInvalid)
+		return fmt.Errorf("Maven version %q 无效: %w", c.Version, domain.ErrInvalid)
 	}
 	upper := strings.ToUpper(c.Version)
 	if strings.HasSuffix(upper, "-SNAPSHOT") || upper == "LATEST" || upper == "RELEASE" || strings.ContainsAny(c.Version, "[](),") {
-		return fmt.Errorf("Maven Central dependency-set requires an exact release version, got %q: %w", c.Version, domain.ErrInvalid)
+		return fmt.Errorf("Maven Central 依赖集必须是精确发行版本，不能是 %q: %w", c.Version, domain.ErrInvalid)
 	}
 	if c.Packaging == "" {
 		c.Packaging = "jar"
 	}
 	if !safeMavenToken(c.Packaging, true) {
-		return fmt.Errorf("invalid Maven packaging %q: %w", c.Packaging, domain.ErrInvalid)
+		return fmt.Errorf("Maven packaging %q 无效: %w", c.Packaging, domain.ErrInvalid)
 	}
 	if c.Classifier != "" && !safeMavenToken(c.Classifier, true) {
-		return fmt.Errorf("invalid Maven classifier %q: %w", c.Classifier, domain.ErrInvalid)
+		return fmt.Errorf("Maven classifier %q 无效: %w", c.Classifier, domain.ErrInvalid)
 	}
 	return nil
 }
@@ -107,13 +107,13 @@ func gavKey(c centralCoordinate) string {
 func parseCentralConfig(source domain.Source) (centralConfig, error) {
 	var cfg centralConfig
 	if err := json.Unmarshal(source.ConfigJSON, &cfg); err != nil {
-		return cfg, fmt.Errorf("decode Maven Central config: %w", err)
+		return cfg, fmt.Errorf("解析 Maven Central 配置失败: %w", err)
 	}
 	if cfg.Mode != "dependency-set" {
-		return cfg, fmt.Errorf("maven-central only supports mode=dependency-set: %w", domain.ErrInvalid)
+		return cfg, fmt.Errorf("maven-central 只支持 mode=dependency-set: %w", domain.ErrInvalid)
 	}
 	if len(cfg.Coordinates) == 0 {
-		return cfg, fmt.Errorf("maven-central dependency-set requires coordinates: %w", domain.ErrInvalid)
+		return cfg, fmt.Errorf("maven-central 依赖集必须填写 coordinates: %w", domain.ErrInvalid)
 	}
 	unique := make(map[string]centralCoordinate, len(cfg.Coordinates))
 	for _, raw := range cfg.Coordinates {
@@ -138,7 +138,7 @@ func parseCentralConfig(source domain.Source) (centralConfig, error) {
 func (a *CentralAdapter) ValidateConfig(ctx context.Context, source domain.Source) error {
 	_ = ctx
 	if source.Type != domain.SourceMaven || source.Provider != CentralProvider {
-		return fmt.Errorf("source must be maven/%s: %w", CentralProvider, domain.ErrInvalid)
+		return fmt.Errorf("源类型必须是 maven/%s: %w", CentralProvider, domain.ErrInvalid)
 	}
 	if err := validateHTTPURL("upstreamUrl", source.UpstreamURL); err != nil {
 		return err
@@ -158,7 +158,7 @@ func (a *CentralAdapter) Probe(ctx context.Context, source domain.Source) (domai
 		_, _ = h.Write([]byte{'\n'})
 		_, _ = h.Write([]byte(coordinateKey(c)))
 	}
-	return domain.UpstreamState{Cursor: domain.Cursor{Kind: centralCursorKind, Value: hex.EncodeToString(h.Sum(nil))}, Summary: fmt.Sprintf("%d exact release coordinates", len(cfg.Coordinates))}, nil
+	return domain.UpstreamState{Cursor: domain.Cursor{Kind: centralCursorKind, Value: hex.EncodeToString(h.Sum(nil))}, Summary: fmt.Sprintf("%d 个精确发行坐标", len(cfg.Coordinates))}, nil
 }
 
 func centralLogicalBase(c centralCoordinate) string {

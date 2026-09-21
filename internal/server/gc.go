@@ -34,18 +34,18 @@ func (h *MaintenanceHTTP) candidates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if job.Kind != domain.MaintenanceGC {
-		writeError(w, http.StatusBadRequest, "maintenance job is not GC")
+		writeError(w, http.StatusBadRequest, "该维护任务不是回收")
 		return
 	}
 	if job.Status == domain.MaintenanceQueued || job.Status == domain.MaintenanceRunning {
-		writeError(w, http.StatusConflict, "GC candidate plan is not finalized")
+		writeError(w, http.StatusConflict, "回收候选尚未完成")
 		return
 	}
 	limit := 100
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, parseErr := strconv.Atoi(raw)
 		if parseErr != nil || n <= 0 || n > 1000 {
-			writeError(w, http.StatusBadRequest, "limit must be between 1 and 1000")
+			writeError(w, http.StatusBadRequest, "limit 必须在 1 到 1000")
 			return
 		}
 		limit = n

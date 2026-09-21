@@ -74,7 +74,7 @@ func (a *API) auth(next http.Handler) http.Handler {
 		if a.BearerToken != "" {
 			h := r.Header.Get("Authorization")
 			if h != "Bearer "+a.BearerToken {
-				writeError(w, http.StatusUnauthorized, "unauthorized")
+				writeError(w, http.StatusUnauthorized, "未授权")
 				return
 			}
 		}
@@ -105,7 +105,7 @@ func decodeJSON(r *http.Request, v any) error {
 	d := json.NewDecoder(io.LimitReader(r.Body, 8<<20))
 	d.DisallowUnknownFields()
 	if err := d.Decode(v); err != nil {
-		return fmt.Errorf("decode json: %w", err)
+		return fmt.Errorf("解析 JSON 失败: %w", err)
 	}
 	return nil
 }
@@ -116,7 +116,7 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 func (a *API) capacity(w http.ResponseWriter, r *http.Request) {
 	sid := r.URL.Query().Get("sourceId")
 	if sid == "" {
-		writeError(w, 400, "sourceId is required")
+		writeError(w, 400, "必须提供 sourceId")
 		return
 	}
 	s, err := a.Store.GetSource(r.Context(), sid)
@@ -154,7 +154,7 @@ func (a *API) sourcesCreate(w http.ResponseWriter, r *http.Request) {
 		s.ID = id
 	}
 	if s.Name == "" || s.Type == "" || s.Provider == "" || s.RootPath == "" {
-		writeError(w, 400, "name,type,provider,rootPath are required")
+		writeError(w, 400, "必须填写 name、type、provider、rootPath")
 		return
 	}
 	if a.Registry != nil {
@@ -294,13 +294,13 @@ func (a *API) stateExport(w http.ResponseWriter, r *http.Request) {
 func (a *API) stateDownload(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if filepath.Base(name) != name || !strings.HasPrefix(name, "mirror-state-") || !strings.HasSuffix(name, ".mstate") {
-		writeError(w, 400, "invalid export name")
+		writeError(w, 400, "导出文件名无效")
 		return
 	}
 	path := filepath.Join(a.Capsules.OutputDir, name)
 	f, err := os.Open(path)
 	if os.IsNotExist(err) {
-		writeError(w, 404, "export not found")
+		writeError(w, 404, "导出文件不存在")
 		return
 	}
 	if err != nil {

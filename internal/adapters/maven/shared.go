@@ -32,7 +32,7 @@ func httpClient(c *http.Client) *http.Client {
 func validateHTTPURL(name, raw string) error {
 	u, err := url.ParseRequestURI(raw)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return fmt.Errorf("%s must be an absolute HTTP(S) URL: %w", name, domain.ErrInvalid)
+		return fmt.Errorf("%s 必须是绝对 HTTP(S) 地址: %w", name, domain.ErrInvalid)
 	}
 	return nil
 }

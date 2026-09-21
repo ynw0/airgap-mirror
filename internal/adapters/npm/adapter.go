@@ -56,10 +56,10 @@ func parseConfig(source domain.Source) (Config, error) {
 		cfg.ReplicationURL = defaultReplicationURL
 	}
 	if cfg.ChangePageSize <= 0 || cfg.ChangePageSize > 10000 {
-		return cfg, fmt.Errorf("changePageSize must be 1..10000: %w", domain.ErrInvalid)
+		return cfg, fmt.Errorf("changePageSize 必须在 1 到 10000: %w", domain.ErrInvalid)
 	}
 	if cfg.AllDocsPageSize <= 0 || cfg.AllDocsPageSize > 10000 {
-		return cfg, fmt.Errorf("allDocsPageSize must be 1..10000: %w", domain.ErrInvalid)
+		return cfg, fmt.Errorf("allDocsPageSize 必须在 1 到 10000: %w", domain.ErrInvalid)
 	}
 	return cfg, nil
 }
@@ -67,7 +67,7 @@ func parseConfig(source domain.Source) (Config, error) {
 func validateHTTPURL(name, raw string) error {
 	u, err := url.ParseRequestURI(raw)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return fmt.Errorf("%s must be an absolute HTTP(S) URL: %w", name, domain.ErrInvalid)
+		return fmt.Errorf("%s 必须是绝对 HTTP(S) 地址: %w", name, domain.ErrInvalid)
 	}
 	return nil
 }
@@ -75,7 +75,7 @@ func validateHTTPURL(name, raw string) error {
 func (a *Adapter) ValidateConfig(ctx context.Context, source domain.Source) error {
 	_ = ctx
 	if source.Type != domain.SourceNPM || source.Provider != Provider {
-		return fmt.Errorf("source must be npm/%s: %w", Provider, domain.ErrInvalid)
+		return fmt.Errorf("源类型必须是 npm/%s: %w", Provider, domain.ErrInvalid)
 	}
 	if err := validateHTTPURL("upstreamUrl", source.UpstreamURL); err != nil {
 		return err

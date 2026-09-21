@@ -61,7 +61,7 @@ type BatchBundle struct {
 
 func OpenWorkspace(ctx context.Context, root string, httpClient *http.Client) (*Workspace, error) {
 	if root == "" {
-		return nil, fmt.Errorf("workspace root is required: %w", domain.ErrInvalid)
+		return nil, fmt.Errorf("必须指定工作目录: %w", domain.ErrInvalid)
 	}
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -132,7 +132,7 @@ func (w *Workspace) ProbeSource(ctx context.Context, capsuleID, sourceID string)
 		return domain.UpstreamState{}, err
 	}
 	if !source.Enabled {
-		return domain.UpstreamState{}, fmt.Errorf("source %s is disabled: %w", sourceID, domain.ErrInvalid)
+		return domain.UpstreamState{}, fmt.Errorf("源 %s 已停用: %w", sourceID, domain.ErrInvalid)
 	}
 	adapter, err := w.Registry.Get(source.Type, source.Provider)
 	if err != nil {
@@ -166,13 +166,13 @@ func (w *Workspace) AnalyzeSource(ctx context.Context, capsuleID, sourceID strin
 	}
 	out.CapsuleID, out.Source, out.State = capsuleID, source, state
 	if !source.Enabled {
-		return out, fmt.Errorf("source %s is disabled: %w", sourceID, domain.ErrInvalid)
+		return out, fmt.Errorf("源 %s 已停用: %w", sourceID, domain.ErrInvalid)
 	}
 	if state.ActiveEpochID != "" {
-		return out, fmt.Errorf("source %s already has active server epoch %s: %w", sourceID, state.ActiveEpochID, domain.ErrConflict)
+		return out, fmt.Errorf("源 %s 已有进行中的服务端同步 %s: %w", sourceID, state.ActiveEpochID, domain.ErrConflict)
 	}
 	if existing, findErr := w.Store.FindOpenEpoch(ctx, capsuleID, sourceID); findErr == nil {
-		return out, fmt.Errorf("source %s already has local epoch %s in status %s: %w", sourceID, existing.ID, existing.Status, domain.ErrConflict)
+		return out, fmt.Errorf("源 %s 已有本机同步 %s，状态 %s: %w", sourceID, existing.ID, existing.Status, domain.ErrConflict)
 	} else if !errors.Is(findErr, domain.ErrNotFound) {
 		return out, findErr
 	}
@@ -238,7 +238,7 @@ func (w *Workspace) ResumeEpoch(ctx context.Context, epochID string) (domain.Epo
 
 func bundleDirectory(destinationRoot string, batch domain.Batch) (string, error) {
 	if destinationRoot == "" {
-		return "", fmt.Errorf("destination root is required: %w", domain.ErrInvalid)
+		return "", fmt.Errorf("必须指定下载目录: %w", domain.ErrInvalid)
 	}
 	root, err := filepath.Abs(destinationRoot)
 	if err != nil {
@@ -309,7 +309,7 @@ func (w *Workspace) DownloadBatch(ctx context.Context, batchID string, opts Down
 			return out, err
 		}
 	} else if epoch.Status != domain.EpochDownloading {
-		return out, fmt.Errorf("epoch %s is %s and cannot download: %w", epoch.ID, epoch.Status, domain.ErrConflict)
+		return out, fmt.Errorf("同步 %s 处于 %s，不能下载: %w", epoch.ID, epoch.Status, domain.ErrConflict)
 	}
 
 	switch batch.Status {
@@ -347,7 +347,7 @@ func (w *Workspace) DownloadBatch(ctx context.Context, batchID string, opts Down
 	case domain.BatchVerifying:
 		// Download completed previously; retry only bundle finalization.
 	default:
-		return out, fmt.Errorf("batch %s is %s and cannot download/finalize: %w", batch.ID, batch.Status, domain.ErrConflict)
+		return out, fmt.Errorf("分批 %s 处于 %s，不能下载或收尾: %w", batch.ID, batch.Status, domain.ErrConflict)
 	}
 
 	descriptor, err := (service.BundleFinalizer{

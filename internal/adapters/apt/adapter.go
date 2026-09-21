@@ -43,15 +43,15 @@ func (*Adapter) Provider() string        { return Provider }
 func (a *Adapter) ValidateConfig(ctx context.Context, source domain.Source) error {
 	_ = ctx
 	if source.Type != domain.SourceAPT || source.Provider != Provider {
-		return fmt.Errorf("source must be apt/%s: %w", Provider, domain.ErrInvalid)
+		return fmt.Errorf("源类型必须是 apt/%s: %w", Provider, domain.ErrInvalid)
 	}
 	if source.UpstreamURL == "" || source.PublicURL == "" {
-		return fmt.Errorf("upstreamUrl and publicUrl are required: %w", domain.ErrInvalid)
+		return fmt.Errorf("必须填写 upstreamUrl 和 publicUrl: %w", domain.ErrInvalid)
 	}
 	for name, raw := range map[string]string{"upstreamUrl": source.UpstreamURL, "publicUrl": source.PublicURL} {
 		u, err := url.ParseRequestURI(raw)
 		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-			return fmt.Errorf("%s must be an absolute HTTP(S) URL: %w", name, domain.ErrInvalid)
+			return fmt.Errorf("%s 必须是绝对 HTTP(S) 地址: %w", name, domain.ErrInvalid)
 		}
 	}
 	cfg, err := parseConfig(source)

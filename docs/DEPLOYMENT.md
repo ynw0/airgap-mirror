@@ -176,6 +176,17 @@ apt 客户端：
 deb [signed-by=/etc/apt/keyrings/airgap-mirror.gpg] https://repo.internal/apt/debian bookworm main
 ```
 
+安装运营方公钥（私钥留在 Agent 主机 `/etc/airgap-mirror/apt.key`，不要拷到客户端或 Apache 目录）：
+
+```bash
+sudo install -d -m 0755 /usr/share/airgap-mirror /etc/apt/keyrings
+sudo install -m 0644 /etc/airgap-mirror/apt.pub /usr/share/airgap-mirror/apt.asc
+sudo gpg --dearmor -o /etc/apt/keyrings/airgap-mirror.gpg /etc/airgap-mirror/apt.pub
+sudo chmod 0644 /etc/apt/keyrings/airgap-mirror.gpg
+```
+
+Apache 按 `deploy/apache/airgap-mirror.conf` 打开 `/airgap-keys/` 后，内网可取 `https://repo.internal/airgap-keys/apt.asc`。示例源列表见 `deploy/apt/debian.list`。仓库尚未发布 `InRelease` 时，`apt-get update` 会因缺少索引失败，这是空仓的正常结果，不是 Signed-By 配错。
+
 ### PyPI
 
 `upstreamUrl` 是 PEP 691 Simple API 根。`platforms` 与 `includeSdist` 全部必填；省略不等于全量。`platforms` 精确匹配 wheel 文件名中的 PEP 427 platform tag（复合标签按 `.` 分段匹配其中一段），不做 manylinux 版本兼容展开。`includeSdist=true` 才收 `.tar.gz` / `.zip` / `.tar.bz2`。仓库布局生成子集 `simple/<project>/index.html`，distribution 文件保持 `packages/...` 原生相对路径。收窄筛选后被排除的已发布文件靠显式 GC。

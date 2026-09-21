@@ -32,12 +32,12 @@ func (*Adapter) Provider() string        { return Provider }
 func (a *Adapter) ValidateConfig(ctx context.Context, source domain.Source) error {
 	_ = ctx
 	if source.Type != domain.SourcePyPI || source.Provider != Provider {
-		return fmt.Errorf("source must be pypi/%s: %w", Provider, domain.ErrInvalid)
+		return fmt.Errorf("源类型必须是 pypi/%s: %w", Provider, domain.ErrInvalid)
 	}
 	for name, raw := range map[string]string{"upstreamUrl": source.UpstreamURL, "publicUrl": source.PublicURL} {
 		u, err := url.ParseRequestURI(raw)
 		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-			return fmt.Errorf("%s must be an absolute HTTP(S) URL: %w", name, domain.ErrInvalid)
+			return fmt.Errorf("%s 必须是绝对 HTTP(S) 地址: %w", name, domain.ErrInvalid)
 		}
 	}
 	_, err := parseConfig(source)

@@ -39,7 +39,7 @@ func (a *App) CreateSource(in SourceInput) (AgentOverview, error) {
 		return AgentOverview{}, err
 	}
 	if src.ID != "" {
-		return AgentOverview{}, fmt.Errorf("create source must not include id: %w", domain.ErrInvalid)
+		return AgentOverview{}, fmt.Errorf("新建源不能带编号: %w", domain.ErrInvalid)
 	}
 	if _, err = agent.CreateSource(a.ctx, src); err != nil {
 		return AgentOverview{}, err
@@ -57,7 +57,7 @@ func (a *App) UpdateSource(in SourceInput) (AgentOverview, error) {
 		return AgentOverview{}, err
 	}
 	if src.ID == "" {
-		return AgentOverview{}, fmt.Errorf("source id is required: %w", domain.ErrInvalid)
+		return AgentOverview{}, fmt.Errorf("必须提供源编号: %w", domain.ErrInvalid)
 	}
 	if _, err = agent.UpdateSource(a.ctx, src); err != nil {
 		return AgentOverview{}, err
@@ -72,7 +72,7 @@ func (a *App) DeleteSource(id string) (AgentOverview, error) {
 	}
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return AgentOverview{}, fmt.Errorf("source id is required: %w", domain.ErrInvalid)
+		return AgentOverview{}, fmt.Errorf("必须提供源编号: %w", domain.ErrInvalid)
 	}
 	if err = agent.DeleteSource(a.ctx, id); err != nil {
 		return AgentOverview{}, err

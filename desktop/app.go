@@ -80,10 +80,10 @@ func (a *App) workspaceRef() (*mirrorclient.Workspace, error) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	if a.startupErr != nil {
-		return nil, fmt.Errorf("desktop workspace startup failed: %w", a.startupErr)
+		return nil, fmt.Errorf("桌面工作区启动失败: %w", a.startupErr)
 	}
 	if a.workspace == nil {
-		return nil, fmt.Errorf("desktop workspace is unavailable: %w", domain.ErrInvalid)
+		return nil, fmt.Errorf("桌面工作区不可用: %w", domain.ErrInvalid)
 	}
 	return a.workspace, nil
 }
@@ -92,7 +92,7 @@ func (a *App) agentRef() (*mirrorclient.AgentClient, error) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	if a.agent == nil {
-		return nil, fmt.Errorf("Agent is not connected: %w", domain.ErrInvalid)
+		return nil, fmt.Errorf("尚未连接内网代理: %w", domain.ErrInvalid)
 	}
 	return a.agent, nil
 }
@@ -190,7 +190,7 @@ func (a *App) PickStateDestination() (string, error) {
 
 func (a *App) ExportStateCapsule(sourceIDs []string, destination string) (StateExportResult, error) {
 	if destination == "" {
-		return StateExportResult{}, fmt.Errorf("State Capsule destination is required: %w", domain.ErrInvalid)
+		return StateExportResult{}, fmt.Errorf("必须指定状态胶囊保存位置: %w", domain.ErrInvalid)
 	}
 	agent, err := a.agentRef()
 	if err != nil {
@@ -282,7 +282,7 @@ func (a *App) beginDownload(batchID string) (context.Context, func(), error) {
 	a.opsMu.Lock()
 	defer a.opsMu.Unlock()
 	if _, exists := a.downloadCancels[batchID]; exists {
-		return nil, nil, fmt.Errorf("batch %s download is already running: %w", batchID, domain.ErrConflict)
+		return nil, nil, fmt.Errorf("分批 %s 已在下载: %w", batchID, domain.ErrConflict)
 	}
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.downloadCancels[batchID] = cancel
@@ -320,7 +320,7 @@ func (a *App) PauseDownload(batchID string) error {
 	cancel, ok := a.downloadCancels[batchID]
 	a.opsMu.Unlock()
 	if !ok {
-		return fmt.Errorf("batch %s has no running download: %w", batchID, domain.ErrNotFound)
+		return fmt.Errorf("分批 %s 没有正在进行的下载: %w", batchID, domain.ErrNotFound)
 	}
 	cancel()
 	return nil
@@ -342,7 +342,7 @@ func (a *App) beginTransfer(batchID string) (context.Context, func(), error) {
 	a.opsMu.Lock()
 	defer a.opsMu.Unlock()
 	if _, exists := a.transferCancels[batchID]; exists {
-		return nil, nil, fmt.Errorf("batch %s transfer is already running: %w", batchID, domain.ErrConflict)
+		return nil, nil, fmt.Errorf("分批 %s 已在上传: %w", batchID, domain.ErrConflict)
 	}
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.transferCancels[batchID] = cancel
@@ -399,7 +399,7 @@ func (a *App) PauseTransfer(batchID string) error {
 	cancel, ok := a.transferCancels[batchID]
 	a.opsMu.Unlock()
 	if !ok {
-		return fmt.Errorf("batch %s has no running transfer: %w", batchID, domain.ErrNotFound)
+		return fmt.Errorf("分批 %s 没有正在进行的上传: %w", batchID, domain.ErrNotFound)
 	}
 	cancel()
 	return nil

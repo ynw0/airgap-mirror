@@ -15,7 +15,7 @@
 
 ## 实施状态
 
-截至 2026-09-21，P0–P8 的实现代码均已进入 `main`。本机相对 `origin/main` 另有：操作面与实验室缺陷修复、APT/PyPI 子集合同（重签 InRelease）、桌面中文界面、Source 删除（只删控制面，不删仓库文件）。验证方式是 formatting/module/build/configuration gate；自动化测试仍保持为单独阶段，未混入构建门禁。
+截至 2026-09-21，P0–P8 的实现代码均已进入 `main`。本机相对 `origin/main` 另有：操作面与实验室缺陷修复、APT/PyPI 子集合同（重签 InRelease）、桌面中文界面、Source 删除（只删控制面，不删仓库文件）、控制面/配置校验中文报错、APT 客户端 Signed-By 与公钥分发。验证方式是 formatting/module/build/configuration gate；自动化测试仍保持为单独阶段，未混入构建门禁。
 
 实验室（WSL Ubuntu-2004）已用 Maven Central dependency-set 跑通 Analyze → 中断续传 → Import/Publish → Apache 消费。APT/PyPI 必须填写子集字段；省略不等于全量。APT 子集仍是所选 arch/component 下的全部包，PyPI 子集仍会遍历整个 simple 根再按平台过滤文件，npm 仍是全 registry。这些首次同步需要与筛选规模匹配的磁盘，不能当作“几个包的冒烟”。
 

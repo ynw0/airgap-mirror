@@ -45,7 +45,7 @@ func (h *MaintenanceHTTP) list(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n <= 0 || n > 1000 {
-			writeError(w, http.StatusBadRequest, "limit must be between 1 and 1000")
+			writeError(w, http.StatusBadRequest, "limit 必须在 1 到 1000")
 			return
 		}
 		limit = n

@@ -102,7 +102,7 @@ func TestEncryptedSigningKeyRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	entity.PrivateKey.Encrypted = true
-	if err = assertUsablePrivateKey(entity); err == nil || !strings.Contains(err.Error(), "encrypted") {
+	if err = assertUsablePrivateKey(entity); err == nil || !strings.Contains(err.Error(), "加密") {
 		t.Fatalf("encrypted key must be rejected, got %v", err)
 	}
 }

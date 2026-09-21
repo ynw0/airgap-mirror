@@ -29,11 +29,11 @@ type rawConfig struct {
 func parseConfig(source domain.Source) (Config, error) {
 	var cfg Config
 	if len(source.ConfigJSON) == 0 {
-		return cfg, fmt.Errorf("pypi config is required: %w", domain.ErrInvalid)
+		return cfg, fmt.Errorf("必须填写 PyPI 配置: %w", domain.ErrInvalid)
 	}
 	var raw rawConfig
 	if err := json.Unmarshal(source.ConfigJSON, &raw); err != nil {
-		return cfg, fmt.Errorf("decode pypi config: %w", err)
+		return cfg, fmt.Errorf("解析 PyPI 配置失败: %w", err)
 	}
 	plats, err := normalizePlatforms(raw.Platforms)
 	if err != nil {
@@ -50,31 +50,31 @@ func parseConfig(source domain.Source) (Config, error) {
 
 func requiredBool(raw json.RawMessage, field string) (bool, error) {
 	if len(bytes.TrimSpace(raw)) == 0 || string(raw) == "null" {
-		return false, fmt.Errorf("%s is required: %w", field, domain.ErrInvalid)
+		return false, fmt.Errorf("%s 必须填写: %w", field, domain.ErrInvalid)
 	}
 	var v bool
 	if err := json.Unmarshal(raw, &v); err != nil {
-		return false, fmt.Errorf("%s must be a boolean: %w", field, domain.ErrInvalid)
+		return false, fmt.Errorf("%s 必须是布尔值: %w", field, domain.ErrInvalid)
 	}
 	return v, nil
 }
 
 func normalizePlatforms(vals []string) ([]string, error) {
 	if len(vals) == 0 {
-		return nil, fmt.Errorf("platforms must be a non-empty array: %w", domain.ErrInvalid)
+		return nil, fmt.Errorf("platforms 必须是非空数组: %w", domain.ErrInvalid)
 	}
 	out := make([]string, 0, len(vals))
 	seen := map[string]struct{}{}
 	for _, v := range vals {
 		v = strings.TrimSpace(v)
 		if v == "" {
-			return nil, fmt.Errorf("platforms entries must be non-empty: %w", domain.ErrInvalid)
+			return nil, fmt.Errorf("platforms 不能包含空项: %w", domain.ErrInvalid)
 		}
 		if strings.Contains(v, "..") || strings.ContainsAny(v, "/\\ \t") {
-			return nil, fmt.Errorf("platforms entry %q is invalid: %w", v, domain.ErrInvalid)
+			return nil, fmt.Errorf("platforms 的 %q 无效: %w", v, domain.ErrInvalid)
 		}
 		if _, ok := seen[v]; ok {
-			return nil, fmt.Errorf("platforms has duplicate %q: %w", v, domain.ErrInvalid)
+			return nil, fmt.Errorf("platforms 含重复项 %q: %w", v, domain.ErrInvalid)
 		}
 		seen[v] = struct{}{}
 		out = append(out, v)
