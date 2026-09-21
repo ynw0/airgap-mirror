@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { aptDistros, aptRootPlaceholder, aptUpstreamFor, inferAptDistro, type AptDistro } from './aptPresets'
 import type { Source, SourceInput, SourceType } from '../types'
 
 type Kind = 'apt' | 'pypi' | 'npm' | 'maven-generic' | 'maven-central'
@@ -81,7 +82,8 @@ export function SourceEditor({ source, busy, onCancel, onSubmit }: Props) {
   const [rootPath, setRootPath] = useState(source?.rootPath ?? '')
   const [publicUrl, setPublicUrl] = useState(source?.publicUrl ?? '')
   const [enabled, setEnabled] = useState(source?.enabled ?? true)
-  const [suite, setSuite] = useState(String(initial.suite ?? 'bookworm'))
+  const [aptDistro, setAptDistro] = useState<AptDistro | ''>(source ? inferAptDistro(source.upstreamUrl ?? '') : '')
+  const [suite, setSuite] = useState(String(initial.suite ?? ''))
   const [releaseMode, setReleaseMode] = useState(String(initial.releaseMode ?? 'inrelease'))
   const [gcOwnsPool, setGcOwnsPool] = useState(initial.gcOwnsPool === true)
   const [architectures, setArchitectures] = useState(listField(initial.architectures, 'amd64'))
@@ -98,11 +100,26 @@ export function SourceEditor({ source, busy, onCancel, onSubmit }: Props) {
   const [coordinates, setCoordinates] = useState<Coordinate[]>(coordinatesFrom(initial))
 
   const spec = useMemo(() => kinds.find(k => k.id === kind) ?? kinds[0], [kind])
+  const aptSuiteOptions = aptDistro && aptDistro !== 'custom' ? aptDistros[aptDistro].suites : []
+  const aptSuiteChoices = suite && !aptSuiteOptions.includes(suite) ? [suite, ...aptSuiteOptions] : aptSuiteOptions
+
+  function applyAptDistro(next: AptDistro | '') {
+    setAptDistro(next)
+    if (!next || next === 'custom') return
+    const nextSuite = aptDistros[next].suites.includes(suite) ? suite : aptDistros[next].suites[0]
+    setSuite(nextSuite)
+    setUpstreamUrl(aptUpstreamFor(next, nextSuite))
+  }
+
+  function applyAptSuite(nextSuite: string) {
+    setSuite(nextSuite)
+    if (aptDistro && aptDistro !== 'custom') setUpstreamUrl(aptUpstreamFor(aptDistro, nextSuite))
+  }
 
   function changeKind(next: Kind) {
     setKind(next)
     if (editing) return
-    if (next === 'apt') { setSuite('bookworm'); setReleaseMode('inrelease'); setGcOwnsPool(false); setArchitectures('amd64'); setComponents('main'); setIncludeSource(false); setSigningKeyFile('') }
+    if (next === 'apt') { setAptDistro(''); setSuite(''); setReleaseMode('inrelease'); setGcOwnsPool(false); setArchitectures('amd64'); setComponents('main'); setIncludeSource(false); setSigningKeyFile('') }
     if (next === 'pypi') { setPlatforms(''); setIncludeSdist(false) }
     if (next === 'npm') { setReplicationUrl('https://replicate.npmjs.com/registry'); setChangePageSize(10000); setAllDocsPageSize(10000) }
     if (next === 'maven-generic') { setInventoryMode('filesystem') }
@@ -172,17 +189,31 @@ export function SourceEditor({ source, busy, onCancel, onSubmit }: Props) {
       <label className="checkbox">启用
         <input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} />
       </label>
-      <label className="span-2">上游地址<input value={upstreamUrl} onChange={e => setUpstreamUrl(e.target.value)} placeholder={
-        kind === 'apt' ? 'https://deb.debian.org/debian' :
+      <label className="span-2">上游地址<input value={upstreamUrl} onChange={e => { setUpstreamUrl(e.target.value); if (kind === 'apt') setAptDistro(inferAptDistro(e.target.value)) }} placeholder={
+        kind === 'apt' ? (aptDistro && aptDistro !== 'custom' ? aptUpstreamFor(aptDistro, suite || aptDistros[aptDistro].suites[0]) : 'https://mirrors.example/apt') :
         kind === 'pypi' ? 'https://pypi.org/simple' :
         kind === 'npm' ? 'https://registry.npmjs.org' :
         kind === 'maven-central' ? 'https://repo.maven.apache.org/maven2' :
         'https://upstream.example/repository'
       } /></label>
-      <label>仓库目录<input value={rootPath} onChange={e => setRootPath(e.target.value)} placeholder="/srv/mirror/..." /></label>
+      <label>仓库目录<input value={rootPath} onChange={e => setRootPath(e.target.value)} placeholder={kind === 'apt' ? aptRootPlaceholder(aptDistro) : '/srv/mirror/...'} /></label>
       <label className="span-2">内网访问地址<input value={publicUrl} onChange={e => setPublicUrl(e.target.value)} placeholder="https://repo.internal/..." /></label>
       {kind === 'apt' && <>
-        <label>发行版套件<input value={suite} onChange={e => setSuite(e.target.value)} placeholder="bookworm" /></label>
+        <label>发行版
+          <select value={aptDistro} onChange={e => applyAptDistro(e.target.value as AptDistro | '')}>
+            <option value="">请选择</option>
+            <option value="debian">{aptDistros.debian.label}</option>
+            <option value="ubuntu">{aptDistros.ubuntu.label}</option>
+            <option value="custom">自定义</option>
+          </select>
+        </label>
+        <label>版本套件{aptDistro === 'custom' || aptDistro === ''
+          ? <input value={suite} onChange={e => setSuite(e.target.value)} placeholder="bookworm / jammy" />
+          : <select value={suite} onChange={e => applyAptSuite(e.target.value)} disabled={!aptDistro}>
+              {!suite && <option value="">请选择</option>}
+              {aptSuiteChoices.map(item => <option key={item} value={item}>{item}</option>)}
+            </select>}
+        </label>
         <label>签名方式
           <select value={releaseMode} onChange={e => setReleaseMode(e.target.value)}>
             <option value="inrelease">内嵌签名</option>
@@ -192,8 +223,8 @@ export function SourceEditor({ source, busy, onCancel, onSubmit }: Props) {
         <label className="checkbox">允许回收软件包目录
           <input type="checkbox" checked={gcOwnsPool} onChange={e => setGcOwnsPool(e.target.checked)} />
         </label>
-        <label>CPU 架构<input value={architectures} onChange={e => setArchitectures(e.target.value)} placeholder="amd64,all" /></label>
-        <label>组件<input value={components} onChange={e => setComponents(e.target.value)} placeholder="main,contrib" /></label>
+        <label>CPU 架构<input value={architectures} onChange={e => setArchitectures(e.target.value)} placeholder="amd64,arm64" /></label>
+        <label>组件<input value={components} onChange={e => setComponents(e.target.value)} placeholder={aptDistro === 'ubuntu' ? 'main,universe' : 'main,contrib'} /></label>
         <label className="checkbox">包含源码包
           <input type="checkbox" checked={includeSource} onChange={e => setIncludeSource(e.target.checked)} />
         </label>

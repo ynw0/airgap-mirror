@@ -140,7 +140,7 @@ mirrorctl -url "$BASE" -token "$TOKEN" sources-delete <source-id>
 
 ### APT
 
-一个 Source 对应一个 suite publication set。`releaseMode` 只能是 `inrelease` 或 `detached`。`architectures`、`components`、`includeSource`、`signingKeyFile`、`gcOwnsPool` 全部必填；省略字段不等于全量镜像。`includeSource=true` 才同步 `Sources`/`.dsc`。`signingKeyFile` 是 Agent 主机上的绝对路径，指向无口令 OpenPGP 私钥；Create/Update 时 Agent 打开并解析该私钥，公网 Analyze 只校验路径语法。
+一个 Source 对应一个发行版套件的 publication set（例如 Debian `bookworm` 或 Ubuntu `jammy`）。发行版由 `upstreamUrl` 决定，版本由 `suite` 决定；没有单独的 distro 字段。`releaseMode` 只能是 `inrelease` 或 `detached`。`architectures`、`components`、`includeSource`、`signingKeyFile`、`gcOwnsPool` 全部必填；省略字段不等于全量镜像。`includeSource=true` 才同步 `Sources`/`.dsc`。`signingKeyFile` 是 Agent 主机上的绝对路径，指向无口令 OpenPGP 私钥；Create/Update 时 Agent 打开并解析该私钥，公网 Analyze 只校验路径语法。安全更新口袋是另一个 Source（另一套 `upstreamUrl` + `suite`）。
 
 Analyze 按筛选生成子集 `Packages`/`Sources` 与 unsigned `Release`。发布时 Agent 用运营方私钥 clearsign 生成 `InRelease`（或 detached 的 `Release.gpg`）。内网 apt 源必须 `Signed-By` 指向对应公钥，不再使用上游签名。收窄筛选后已发布但不在新子集中的文件不会自动删除，需要显式 GC。
 
@@ -170,10 +170,37 @@ curl -fsS -X POST "$BASE/api/v1/sources" \
   }'
 ```
 
+```bash
+curl -fsS -X POST "$BASE/api/v1/sources" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{
+    "name":"Ubuntu jammy",
+    "type":"apt",
+    "provider":"apt-generic",
+    "upstreamUrl":"https://archive.ubuntu.com/ubuntu",
+    "rootPath":"/srv/mirror/apt/ubuntu",
+    "publicUrl":"https://repo.internal/apt/ubuntu",
+    "enabled":true,
+    "config":{
+      "suite":"jammy",
+      "releaseMode":"inrelease",
+      "gcOwnsPool":false,
+      "architectures":["amd64"],
+      "components":["main","universe"],
+      "includeSource":false,
+      "signingKeyFile":"/etc/airgap-mirror/apt.key"
+    }
+  }'
+```
+
+`jammy-security` 使用 `https://security.ubuntu.com/ubuntu`，不要和 `jammy` 混在同一个 Source。
+
 apt 客户端：
 
 ```text
 deb [signed-by=/etc/apt/keyrings/airgap-mirror.gpg] https://repo.internal/apt/debian bookworm main
+deb [signed-by=/etc/apt/keyrings/airgap-mirror.gpg] https://repo.internal/apt/ubuntu jammy main universe
 ```
 
 安装运营方公钥（私钥留在 Agent 主机 `/etc/airgap-mirror/apt.key`，不要拷到客户端或 Apache 目录）：
@@ -185,7 +212,7 @@ sudo gpg --dearmor -o /etc/apt/keyrings/airgap-mirror.gpg /etc/airgap-mirror/apt
 sudo chmod 0644 /etc/apt/keyrings/airgap-mirror.gpg
 ```
 
-Apache 按 `deploy/apache/airgap-mirror.conf` 打开 `/airgap-keys/` 后，内网可取 `https://repo.internal/airgap-keys/apt.asc`。示例源列表见 `deploy/apt/debian.list`。仓库尚未发布 `InRelease` 时，`apt-get update` 会因缺少索引失败，这是空仓的正常结果，不是 Signed-By 配错。
+Apache 按 `deploy/apache/airgap-mirror.conf` 打开 `/airgap-keys/` 后，内网可取 `https://repo.internal/airgap-keys/apt.asc`。示例源列表见 `deploy/apt/debian.list` 与 `deploy/apt/ubuntu.list`。仓库尚未发布 `InRelease` 时，`apt-get update` 会因缺少索引失败，这是空仓的正常结果，不是 Signed-By 配错。
 
 ### PyPI
 

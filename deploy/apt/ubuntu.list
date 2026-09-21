@@ -1,0 +1,2 @@
+# 将 URI 换成该 APT 源的 publicUrl。
+deb [signed-by=/etc/apt/keyrings/airgap-mirror.gpg] http://127.0.0.1/apt/ubuntu jammy main universe
