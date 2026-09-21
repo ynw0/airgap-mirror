@@ -3,10 +3,13 @@ package service
 import (
 	"context"
 	"fmt"
-	"github.com/ynw0/airgap-mirror/internal/ports"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/ynw0/airgap-mirror/internal/adapters/common"
+	"github.com/ynw0/airgap-mirror/internal/ports"
 )
 
 type HTTPFetcher struct{ Client *http.Client }
@@ -17,7 +20,8 @@ func (f HTTPFetcher) Open(ctx context.Context, r ports.FetchRequest) (ports.Fetc
 	if c == nil {
 		c = http.DefaultClient
 	}
-	q, e := http.NewRequestWithContext(ctx, http.MethodGet, r.URL, nil)
+	// 与 Analyze 共用 User-Agent。部分国内镜像对 Go 默认 UA 的 GET 返回 403。
+	q, e := common.NewRequest(ctx, http.MethodGet, r.URL)
 	if e != nil {
 		return o, e
 	}
@@ -34,8 +38,9 @@ func (f HTTPFetcher) Open(ctx context.Context, r ports.FetchRequest) (ports.Fetc
 		return o, e
 	}
 	if r.Offset > 0 && x.StatusCode != http.StatusPartialContent {
+		body, _ := io.ReadAll(io.LimitReader(x.Body, 256))
 		x.Body.Close()
-		return o, fmt.Errorf("upstream ignored range resume")
+		return o, fmt.Errorf("%s: upstream ignored range resume: http %d: %s", r.URL, x.StatusCode, strings.TrimSpace(string(body)))
 	}
 	o = ports.FetchResponse{Body: x.Body, StatusCode: x.StatusCode, ContentLength: x.ContentLength, ETag: x.Header.Get("ETag"), LastModified: x.Header.Get("Last-Modified"), AcceptRanges: strings.EqualFold(x.Header.Get("Accept-Ranges"), "bytes") || x.StatusCode == 206}
 	if cr := x.Header.Get("Content-Range"); cr != "" && r.Offset > 0 && !strings.HasPrefix(cr, "bytes "+strconv.FormatInt(r.Offset, 10)+"-") {

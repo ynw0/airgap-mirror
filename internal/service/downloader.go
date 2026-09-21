@@ -242,12 +242,26 @@ func (d Downloader) downloadPack(ctx context.Context, p domain.Pack, out string)
 
 func (d Downloader) downloadArtifact(ctx context.Context, a domain.Artifact, tmp string, st domain.DownloadEntryProgress) (string, int64, error) {
 	var off int64
-	if f, e := os.Stat(tmp); e == nil {
-		off = f.Size()
+	if info, e := os.Stat(tmp); e == nil {
+		off = info.Size()
 	}
-	if st.Downloaded != 0 && st.Downloaded != off {
-		return "", 0, fmt.Errorf("download offset mismatch")
+	if a.Size > 0 && off > a.Size {
+		if e := os.Remove(tmp); e != nil {
+			return "", 0, e
+		}
+		off = 0
 	}
+	if a.Size > 0 && off == a.Size {
+		sha, size, e := verifyFile(tmp, a.UpstreamIntegrity)
+		if e == nil && size == a.Size && (a.SHA256 == "" || sha == strings.ToLower(a.SHA256)) {
+			return sha, size, nil
+		}
+		if e = os.Remove(tmp); e != nil && !os.IsNotExist(e) {
+			return "", 0, e
+		}
+		off = 0
+	}
+	// 部分文件的实际大小才是续传起点；进度表可能在写库失败时与磁盘不一致。
 	f, e := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if e != nil {
 		return "", 0, e
@@ -259,7 +273,7 @@ func (d Downloader) downloadArtifact(ctx context.Context, a domain.Artifact, tmp
 	}
 	defer r.Body.Close()
 	if r.StatusCode < 200 || r.StatusCode >= 300 {
-		return "", 0, fmt.Errorf("http %d", r.StatusCode)
+		return "", 0, fmt.Errorf("%s: http %d", a.UpstreamURL, r.StatusCode)
 	}
 	buf := make([]byte, 4<<20)
 	written := off

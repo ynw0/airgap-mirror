@@ -51,21 +51,31 @@ func (c *ClientStore) WalkPackArtifacts(ctx context.Context, pid string, fn func
 	if e != nil {
 		return e
 	}
-	defer r.Close()
+	var items []domain.Artifact
 	for r.Next() {
 		var a domain.Artifact
 		var op string
 		var at []byte
 		if e = r.Scan(&a.ID, &a.EpochID, &a.SourceID, &a.LogicalPath, &a.Size, &a.SHA256, &a.UpstreamURL, &a.UpstreamIntegrity, &a.LocalSourcePath, &op, &a.PublishUnitID, &a.PackageKey, &a.Version, &a.Metadata, &at); e != nil {
+			r.Close()
 			return e
 		}
 		a.Operation = domain.ArtifactOperation(op)
 		a.Attributes = at
+		items = append(items, a)
+	}
+	e = r.Err()
+	r.Close()
+	if e != nil {
+		return e
+	}
+	// 查询关闭后再回调：下载会写同一库，占着 Rows 会 SQLITE_BUSY 或单连接死锁。
+	for _, a := range items {
 		if e = fn(a); e != nil {
 			return e
 		}
 	}
-	return r.Err()
+	return nil
 }
 func (c *ClientStore) ListPlannedPublishUnits(ctx context.Context, eid string) ([]domain.PublishUnit, error) {
 	r, e := c.DB.QueryContext(ctx, `SELECT id,epoch_id,source_id,unit_key,required_count,metadata_path FROM planned_publish_units WHERE epoch_id=? ORDER BY unit_key`, eid)

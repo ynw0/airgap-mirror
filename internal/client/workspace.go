@@ -73,7 +73,8 @@ func OpenWorkspace(ctx context.Context, root string, httpClient *http.Client) (*
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}
-	db, err := sql.Open("sqlite", filepath.Join(abs, "client.sqlite"))
+	// busy_timeout 写在 DSN 上，连接池里每条连接都会带上。
+	db, err := sql.Open("sqlite", filepath.Join(abs, "client.sqlite")+"?_pragma=busy_timeout(60000)")
 	if err != nil {
 		return nil, err
 	}

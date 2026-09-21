@@ -395,10 +395,8 @@ func (a *Adapter) Analyze(ctx context.Context, req ports.AnalyzeRequest, sink po
 			_ = sink.Abort(context.Background(), epochID, err)
 		}
 	}()
+	// 发布单元只在 Required 计完后登记一次，避免与客户端“声明不可变”冲突。
 	unit := domain.PublishUnit{ID: unitID, EpochID: epochID, SourceID: req.Source.ID, Key: "apt:" + cfg.Suite, Status: domain.PublishWaiting, MetadataPath: path.Join("dists", cfg.Suite, "Release")}
-	if err = sink.PutPublishUnit(ctx, unit); err != nil {
-		return plan, err
-	}
 	ns := "apt:" + epochID + ":paths"
 	if err = req.Workset.Reset(ctx, ns); err != nil {
 		return plan, err
