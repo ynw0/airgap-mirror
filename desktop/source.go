@@ -64,3 +64,18 @@ func (a *App) UpdateSource(in SourceInput) (AgentOverview, error) {
 	}
 	return loadAgentOverview(a.ctx, agent)
 }
+
+func (a *App) DeleteSource(id string) (AgentOverview, error) {
+	agent, err := a.agentRef()
+	if err != nil {
+		return AgentOverview{}, err
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return AgentOverview{}, fmt.Errorf("source id is required: %w", domain.ErrInvalid)
+	}
+	if err = agent.DeleteSource(a.ctx, id); err != nil {
+		return AgentOverview{}, err
+	}
+	return loadAgentOverview(a.ctx, agent)
+}

@@ -160,7 +160,7 @@ filesystem walk
 
 - `GET /api/v1/health`
 - `GET /api/v1/capacity`
-- Source CRUD / state
+- Source CRUD / state，含 `DELETE /api/v1/sources/{id}`（只删控制面，不删仓库文件；进行中的 Epoch/Import/维护拒绝删除）
 - State Capsule export/download
 - Epoch/Batch read APIs
 - `POST /api/v1/epochs/{id}/cancel`

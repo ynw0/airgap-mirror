@@ -168,6 +168,13 @@ func (c *AgentClient) UpdateSource(ctx context.Context, src domain.Source) (doma
 	return out, err
 }
 
+func (c *AgentClient) DeleteSource(ctx context.Context, sourceID string) error {
+	if sourceID == "" {
+		return fmt.Errorf("source id is required: %w", domain.ErrInvalid)
+	}
+	return c.jsonRequest(ctx, http.MethodDelete, "/api/v1/sources/"+url.PathEscape(sourceID), nil, nil)
+}
+
 func (c *AgentClient) SourceState(ctx context.Context, sourceID string) (domain.SourceState, error) {
 	var out domain.SourceState
 	err := c.jsonRequest(ctx, http.MethodGet, "/api/v1/sources/"+url.PathEscape(sourceID)+"/state", nil, &out)

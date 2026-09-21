@@ -133,7 +133,10 @@ BASE=https://repo.internal/mirror-control
 ```bash
 mirrorctl -url "$BASE" -token "$TOKEN" sources-create ./source.json
 mirrorctl -url "$BASE" -token "$TOKEN" sources-update <source-id> ./source.json
+mirrorctl -url "$BASE" -token "$TOKEN" sources-delete <source-id>
 ```
+
+`sources-delete` 只删除该源的控制面记录（配置、Catalog、Epoch/Import/维护历史）。仓库目录中的文件不删除；收窄或下线后的文件用显式 GC 或由运营方处理目录。存在进行中的 Epoch、未完成 Import 或维护任务时拒绝删除。
 
 ### APT
 

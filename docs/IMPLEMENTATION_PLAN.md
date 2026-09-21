@@ -15,16 +15,16 @@
 
 ## 实施状态
 
-截至 2026-09-20，P0–P8 的实现代码均已进入 `main`。本机相对 `origin/main` 另有操作面与实验室缺陷修复：桌面/CLI 建源与改源、`epochs-cancel`、发布文件 `0664`、staging 不进数据面、Epoch 完成后清理 `.airgap-staging`、安装脚本默认对齐 release `bin/` 布局。验证方式是 formatting/module/build/configuration gate；自动化测试仍保持为单独阶段，未混入构建门禁。
+截至 2026-09-21，P0–P8 的实现代码均已进入 `main`。本机相对 `origin/main` 另有：操作面与实验室缺陷修复、APT/PyPI 子集合同（重签 InRelease）、桌面中文界面、Source 删除（只删控制面，不删仓库文件）。验证方式是 formatting/module/build/configuration gate；自动化测试仍保持为单独阶段，未混入构建门禁。
 
-实验室（WSL Ubuntu-2004）已用 Maven Central dependency-set 跑通 Analyze → 中断续传 → Import/Publish → Apache 消费。APT/PyPI/npm 空仓首次 Analyze 会按合同拉取整个上游，需要仓库级磁盘后才能验收。
+实验室（WSL Ubuntu-2004）已用 Maven Central dependency-set 跑通 Analyze → 中断续传 → Import/Publish → Apache 消费。APT/PyPI 必须填写子集字段；省略不等于全量。APT 子集仍是所选 arch/component 下的全部包，PyPI 子集仍会遍历整个 simple 根再按平台过滤文件，npm 仍是全 registry。这些首次同步需要与筛选规模匹配的磁盘，不能当作“几个包的冒烟”。
 
 | 阶段 | 状态 | 主要完成内容 |
 |---|---|---|
 | P0 领域模型与状态机 | 完成 | Source/Epoch/Batch/Pack/PublishUnit/Maintenance 状态机 |
 | P1 SQLite 持久化 | 完成 | Server/Client DB、Catalog、Import、Maintenance、GC candidate |
 | P2 Pack 与 Manifest | 完成 | AGP Pack v1、ResumeWriter、manifest.sqlite、Batch descriptor |
-| P3 Mirror Agent | 完成 | Source/State/Import/Upload/Publish/Capacity/State Capsule API |
+| P3 Mirror Agent | 完成 | Source/State/Import/Upload/Publish/Capacity/State Capsule API、Source 删除 |
 | P4 Adapter | 完成 | APT、PyPI、npm、Maven Generic、Maven Central dependency-set |
 | P5 Windows Wails UI | 完成 | 三页面、断点下载/上传、维护面板、Windows EXE build |
 | P6 Apache/systemd 部署 | 完成 | Apache control/data plane 集成、systemd、安装脚本 |

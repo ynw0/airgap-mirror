@@ -74,6 +74,7 @@ type CatalogExporter interface {
 type ServerStore interface {
 	CreateSource(context.Context, domain.Source) error
 	UpdateSource(context.Context, domain.Source) error
+	DeleteSource(context.Context, string) error
 	GetSource(context.Context, string) (domain.Source, error)
 	ListSources(context.Context) ([]domain.Source, error)
 	GetState(context.Context, string) (domain.SourceState, error)

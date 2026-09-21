@@ -22,7 +22,7 @@ func main() {
 	flag.Parse()
 	method, path, body, dest, ok := parseCommand(flag.Args())
 	if !ok {
-		fmt.Fprintln(os.Stderr, "usage: mirrorctl [flags] health|sources|sources-get <id>|sources-state <id>|capacity:<id>|sources-create <file.json>|sources-update <id> <file.json>|epochs [source-id]|epochs-cancel <id>|export [source-id...]|export-get <name> <file>|inventory <id>|gc <id> [execute]|gc-candidates <job-id>|maintenance [source-id]|maintenance-get <job-id>|maintenance-cancel <job-id>")
+		fmt.Fprintln(os.Stderr, "usage: mirrorctl [flags] health|sources|sources-get <id>|sources-state <id>|capacity:<id>|sources-create <file.json>|sources-update <id> <file.json>|sources-delete <id>|epochs [source-id]|epochs-cancel <id>|export [source-id...]|export-get <name> <file>|inventory <id>|gc <id> [execute]|gc-candidates <job-id>|maintenance [source-id]|maintenance-get <job-id>|maintenance-cancel <job-id>")
 		os.Exit(2)
 	}
 	code := request(method, strings.TrimRight(base, "/")+path, token, body, dest)
@@ -49,6 +49,8 @@ func parseCommand(args []string) (method, path string, body []byte, dest string,
 		return http.MethodPost, "/api/v1/sources", mustRead(args[1]), "", true
 	case cmd == "sources-update" && len(args) == 3:
 		return http.MethodPut, "/api/v1/sources/" + url.PathEscape(args[1]), mustRead(args[2]), "", true
+	case cmd == "sources-delete" && len(args) == 2:
+		return http.MethodDelete, "/api/v1/sources/" + url.PathEscape(args[1]), nil, "", true
 	case cmd == "epochs" && len(args) == 1:
 		return http.MethodGet, "/api/v1/epochs", nil, "", true
 	case cmd == "epochs" && len(args) == 2:

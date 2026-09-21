@@ -36,6 +36,21 @@ const transferKindLabels: Record<string, string> = {
   'pack-committed': '数据包已提交',
 }
 
+const sourceTypeLabels: Record<string, string> = {
+  apt: 'APT',
+  pypi: 'PyPI',
+  npm: 'npm',
+  maven: 'Maven',
+}
+
+const providerLabels: Record<string, string> = {
+  'apt-generic': '通用 APT',
+  pypi: 'PyPI',
+  npmjs: 'npmjs',
+  'maven-generic': '通用 Maven',
+  'maven-central': 'Maven Central',
+}
+
 export function formatStatus(status?: string): string {
   if (!status) return '—'
   return statusLabels[status] ?? status
@@ -54,6 +69,16 @@ export function formatJobKind(kind?: string): string {
 export function formatTransferKind(kind?: string): string {
   if (!kind) return '—'
   return transferKindLabels[kind] ?? kind
+}
+
+export function formatSourceType(type?: string): string {
+  if (!type) return '—'
+  return sourceTypeLabels[type] ?? type
+}
+
+export function formatProvider(provider?: string): string {
+  if (!provider) return '—'
+  return providerLabels[provider] ?? provider
 }
 
 export function formatBytes(value: number): string {

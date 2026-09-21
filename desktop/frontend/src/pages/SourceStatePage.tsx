@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { app } from '../backend'
 import { MaintenancePanel } from '../components/MaintenancePanel'
 import { SourceEditor } from '../components/SourceEditor'
-import { errorText, formatBytes, formatCount, formatCursorKind, formatDate, formatStatus, shortID } from '../format'
+import { errorText, formatBytes, formatCount, formatCursorKind, formatDate, formatProvider, formatSourceType, formatStatus, shortID } from '../format'
 import type { AgentOverview, Epoch, Source, SourceInput } from '../types'
 
 type Props = {
@@ -79,6 +79,18 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged }: Prop
       setMessage(input.id ? `源已更新：${input.name}` : `源已创建：${input.name}`)
     } catch (e) { setMessage(errorText(e)) } finally { setBusy(false) }
   }
+  async function deleteSource(row: Source) {
+    if (!window.confirm(`将删除源「${row.name}」的控制面记录（目录索引与同步历史）。仓库目录中的文件不会删除。\n\n确定继续？`)) return
+    setBusy(true); setMessage('')
+    try {
+      const value = await app().DeleteSource(row.id)
+      onOverview(value)
+      setSelected(prev => { const n = new Set(prev); n.delete(row.id); return n })
+      if (editor && editor !== 'create' && editor.id === row.id) setEditor(null)
+      if (epochSourceID === row.id) setEpochSourceID('')
+      setMessage(`源已删除：${row.name}`)
+    } catch (e) { setMessage(errorText(e)) } finally { setBusy(false) }
+  }
   async function chooseDestination() {
     const value = await app().PickStateDestination()
     if (value) setDestination(value)
@@ -115,7 +127,7 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged }: Prop
 
     <div className="card form-grid agent-form">
       <label>代理地址<input value={baseURL} onChange={e => setBaseURL(e.target.value)} disabled={!!overview} /></label>
-      <label>访问令牌<input type="password" value={token} onChange={e => setToken(e.target.value)} disabled={!!overview} placeholder="AIRGAP_MIRROR_TOKEN" /></label>
+      <label>访问令牌<input type="password" value={token} onChange={e => setToken(e.target.value)} disabled={!!overview} placeholder="访问令牌" /></label>
       <div className="button-row align-end">
         {!overview ? <button className="primary" disabled={busy} onClick={connect}>连接</button> : <>
           <button disabled={busy} onClick={refresh}>刷新</button><button className="danger-ghost" onClick={disconnect}>断开</button>
@@ -135,13 +147,13 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged }: Prop
           return <tr key={row.source.id}>
             <td><input type="checkbox" checked={selected.has(row.source.id)} onChange={e => setSelected(prev => { const n = new Set(prev); e.target.checked ? n.add(row.source.id) : n.delete(row.source.id); return n })} /></td>
             <td><strong>{row.source.name}</strong><small>{shortID(row.source.id)}</small></td>
-            <td><span className="pill">{row.source.type}</span><small>{row.source.provider}</small></td>
+            <td><span className="pill">{formatSourceType(row.source.type)}</span><small>{formatProvider(row.source.provider)}</small></td>
             <td><code>{formatCursorKind(row.state.liveCursor.kind)}</code><small className="mono clip">{row.state.liveCursor.value || '∅'}</small></td>
             <td>{formatCount(row.state.liveObjects)}<small>{formatBytes(row.state.liveBytes)}</small></td>
             <td>{formatBytes(row.capacity.freeBytes)} 可用<small>{formatBytes(row.capacity.totalBytes)} 总量 · {pct.toFixed(1)}% 已用</small></td>
             <td>{row.state.activeEpochId ? <code>{shortID(row.state.activeEpochId)}</code> : '—'}</td>
             <td>{formatDate(row.state.updatedAt)}</td>
-            <td><button disabled={busy} onClick={() => setEditor(row.source)}>编辑</button></td>
+            <td><div className="button-row"><button disabled={busy} onClick={() => setEditor(row.source)}>编辑</button><button className="danger-ghost" disabled={busy || !!row.state.activeEpochId} onClick={() => void deleteSource(row.source)}>删除</button></div></td>
           </tr>
         }) : <tr><td colSpan={9} className="empty">连接内网代理后显示源状态。</td></tr>}</tbody>
       </table></div>

@@ -49,6 +49,7 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("POST /api/v1/sources", secure(a.sourcesCreate))
 	mux.Handle("GET /api/v1/sources/{id}", secure(a.sourceGet))
 	mux.Handle("PUT /api/v1/sources/{id}", secure(a.sourceUpdate))
+	mux.Handle("DELETE /api/v1/sources/{id}", secure(a.sourceDelete))
 	mux.Handle("GET /api/v1/sources/{id}/state", secure(a.sourceState))
 	mux.Handle("GET /api/v1/epochs", secure(a.epochsList))
 	mux.Handle("GET /api/v1/epochs/{id}", secure(a.epochGet))
@@ -214,6 +215,13 @@ func (a *API) sourceUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, s)
+}
+func (a *API) sourceDelete(w http.ResponseWriter, r *http.Request) {
+	if err := a.Store.DeleteSource(r.Context(), r.PathValue("id")); err != nil {
+		mapError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 func (a *API) sourceState(w http.ResponseWriter, r *http.Request) {
 	v, err := a.Store.GetState(r.Context(), r.PathValue("id"))
