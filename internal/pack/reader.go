@@ -49,7 +49,11 @@ func (r *Reader) Header() domain.PackHeader { return r.h }
 func (r *Reader) Next(ctx context.Context) (domain.PackRecord, io.Reader, error) {
 	var q domain.PackRecord
 	if r.active != nil && r.active.N > 0 {
-		_, _ = io.Copy(io.Discard, r.active)
+		// 未读完的记录体按头里的长度 Seek 掉，续传时不要把整包再拷一遍。
+		if _, e := r.f.Seek(r.off, io.SeekStart); e != nil {
+			return q, nil, e
+		}
+		r.active = nil
 	}
 	if r.remaining == 0 {
 		return q, nil, io.EOF

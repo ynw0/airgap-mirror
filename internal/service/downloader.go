@@ -124,6 +124,9 @@ func (d Downloader) downloadPack(ctx context.Context, p domain.Pack, out string)
 				if rec.EntryID != a.ID || rec.LogicalPath != a.LogicalPath || rec.ContentLength != a.Size || (a.SHA256 != "" && rec.SHA256 != strings.ToLower(a.SHA256)) {
 					return fmt.Errorf("pack/database resume prefix mismatch for artifact %s: %w", a.ID, domain.ErrConflict)
 				}
+				if st.Status == domain.DownloadVerified {
+					return nil
+				}
 				hash := sha256.New()
 				n, copyErr := io.Copy(hash, body)
 				if copyErr != nil {

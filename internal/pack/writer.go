@@ -58,14 +58,11 @@ func Resume(p string, x domain.PackHeader) (*Writer, error) {
 	last := int64(PackHeaderSize)
 	var rc, pay uint64
 	for {
-		q, b, e := r.Next(context.Background())
+		q, _, e := r.Next(context.Background())
 		if e == io.EOF {
 			break
 		}
 		if e != nil {
-			break
-		}
-		if _, e = io.Copy(io.Discard, b); e != nil {
 			break
 		}
 		last = q.Offset + q.RecordLength

@@ -14,26 +14,47 @@ import (
 
 const UserAgent = "airgap-mirror/1"
 
-func preferIPv4(ctx context.Context, network, addr string) (net.Conn, error) {
+const idleTimeout = 60 * time.Second
+
+type idleConn struct {
+	net.Conn
+	idle time.Duration
+}
+
+func (c *idleConn) Read(b []byte) (int, error) {
+	if err := c.Conn.SetReadDeadline(time.Now().Add(c.idle)); err != nil {
+		return 0, err
+	}
+	return c.Conn.Read(b)
+}
+
+func (c *idleConn) Write(b []byte) (int, error) {
+	if err := c.Conn.SetWriteDeadline(time.Now().Add(c.idle)); err != nil {
+		return 0, err
+	}
+	return c.Conn.Write(b)
+}
+
+func dialIPv4(ctx context.Context, network, addr string) (net.Conn, error) {
 	d := net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second}
 	switch network {
-	case "tcp", "tcp6":
+	case "tcp", "tcp4", "tcp6":
 		c, err := d.DialContext(ctx, "tcp4", addr)
-		if err == nil {
-			return c, nil
+		if err != nil {
+			return nil, err
 		}
-		return d.DialContext(ctx, network, addr)
+		return &idleConn{Conn: c, idle: idleTimeout}, nil
 	default:
 		return d.DialContext(ctx, network, addr)
 	}
 }
 
-// NewHTTPClient 供公网 Analyze/Download 使用。国内镜像 IPv6 会长时间挂死，优先 IPv4。
+// NewHTTPClient 供公网 Analyze/Download 使用。国内镜像 IPv6 会长时间挂死后 RST，只走 IPv4。
 func NewHTTPClient() *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
-			DialContext:           preferIPv4,
+			DialContext:           dialIPv4,
 			ForceAttemptHTTP2:     true,
 			MaxIdleConns:          32,
 			IdleConnTimeout:       90 * time.Second,
