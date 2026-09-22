@@ -75,12 +75,13 @@ func OpenWorkspace(ctx context.Context, root string, httpClient *http.Client) (*
 		httpClient = common.NewHTTPClient()
 	}
 	// busy_timeout 写在 DSN 上，连接池里每条连接都会带上。
+	// 下载 goroutine 只在写进度时碰库，单连接即可，避免 Windows 上多连接 SQLITE_BUSY。
 	db, err := sql.Open("sqlite", filepath.Join(abs, "client.sqlite")+"?_pragma=busy_timeout(60000)")
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(8)
-	db.SetMaxIdleConns(4)
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
 	if err = storesqlite.InitClient(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, err

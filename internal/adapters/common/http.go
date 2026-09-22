@@ -49,13 +49,13 @@ func dialIPv4(ctx context.Context, network, addr string) (net.Conn, error) {
 	}
 }
 
-// NewHTTPClient 供公网 Analyze/Download 使用。国内镜像 IPv6 会长时间挂死后 RST，只走 IPv4。
+// NewHTTPClient 供公网 Analyze/Download 使用。国内镜像 IPv6 会长时间挂死后 RST，只走 IPv4；HTTP/2 长传更容易 TLS MAC 失败。
 func NewHTTPClient() *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
 			DialContext:           dialIPv4,
-			ForceAttemptHTTP2:     true,
+			ForceAttemptHTTP2:     false,
 			MaxIdleConns:          32,
 			IdleConnTimeout:       90 * time.Second,
 			TLSHandshakeTimeout:   20 * time.Second,

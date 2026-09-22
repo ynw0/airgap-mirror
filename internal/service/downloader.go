@@ -4,16 +4,20 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
-	"github.com/ynw0/airgap-mirror/internal/domain"
-	"github.com/ynw0/airgap-mirror/internal/integrity"
-	"github.com/ynw0/airgap-mirror/internal/pack"
-	"github.com/ynw0/airgap-mirror/internal/ports"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/ynw0/airgap-mirror/internal/domain"
+	"github.com/ynw0/airgap-mirror/internal/integrity"
+	"github.com/ynw0/airgap-mirror/internal/pack"
+	"github.com/ynw0/airgap-mirror/internal/ports"
 )
 
 type Downloader struct {
@@ -264,6 +268,30 @@ func (d Downloader) downloadArtifact(ctx context.Context, a domain.Artifact, tmp
 		}
 		off = 0
 	}
+	var last error
+	for attempt := 0; attempt < 8; attempt++ {
+		sha, size, err := d.fetchArtifact(ctx, a, tmp, st)
+		if err == nil {
+			return sha, size, nil
+		}
+		last = err
+		if ctx.Err() != nil || !transientFetchErr(err) {
+			return "", size, err
+		}
+		select {
+		case <-ctx.Done():
+			return "", 0, ctx.Err()
+		case <-time.After(time.Duration(attempt+1) * 2 * time.Second):
+		}
+	}
+	return "", 0, last
+}
+
+func (d Downloader) fetchArtifact(ctx context.Context, a domain.Artifact, tmp string, st domain.DownloadEntryProgress) (string, int64, error) {
+	var off int64
+	if info, e := os.Stat(tmp); e == nil {
+		off = info.Size()
+	}
 	// 部分文件的实际大小才是续传起点；进度表可能在写库失败时与磁盘不一致。
 	f, e := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if e != nil {
@@ -272,11 +300,11 @@ func (d Downloader) downloadArtifact(ctx context.Context, a domain.Artifact, tmp
 	defer f.Close()
 	r, e := d.Fetcher.Open(ctx, ports.FetchRequest{URL: a.UpstreamURL, Offset: off, ETag: st.ETag, LastModified: st.LastModified})
 	if e != nil {
-		return "", 0, e
+		return "", off, e
 	}
 	defer r.Body.Close()
 	if r.StatusCode < 200 || r.StatusCode >= 300 {
-		return "", 0, fmt.Errorf("%s: http %d", a.UpstreamURL, r.StatusCode)
+		return "", off, fmt.Errorf("%s: http %d", a.UpstreamURL, r.StatusCode)
 	}
 	buf := make([]byte, 4<<20)
 	written := off
@@ -317,6 +345,29 @@ func (d Downloader) downloadArtifact(ctx context.Context, a domain.Artifact, tmp
 		return "", written, fmt.Errorf("sha256 mismatch")
 	}
 	return sha, written, nil
+}
+
+func transientFetchErr(err error) bool {
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return true
+	}
+	s := strings.ToLower(err.Error())
+	for _, p := range []string{
+		"tls: bad record mac",
+		"connection reset",
+		"forcibly closed",
+		"unexpected eof",
+		"i/o timeout",
+		"broken pipe",
+		"use of closed network connection",
+		"http2:",
+	} {
+		if strings.Contains(s, p) {
+			return true
+		}
+	}
+	return false
 }
 func verifyFile(path, upstreamIntegrity string) (string, int64, error) {
 	return integrity.VerifyFile(path, upstreamIntegrity)
