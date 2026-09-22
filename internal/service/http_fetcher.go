@@ -18,7 +18,7 @@ func (f HTTPFetcher) Open(ctx context.Context, r ports.FetchRequest) (ports.Fetc
 	var o ports.FetchResponse
 	c := f.Client
 	if c == nil {
-		c = http.DefaultClient
+		c = common.NewHTTPClient()
 	}
 	// 与 Analyze 共用 User-Agent。部分国内镜像对 Go 默认 UA 的 GET 返回 403。
 	q, e := common.NewRequest(ctx, http.MethodGet, r.URL)

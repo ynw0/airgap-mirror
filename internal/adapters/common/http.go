@@ -6,17 +6,49 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
+	"time"
 )
 
 const UserAgent = "airgap-mirror/1"
+
+func preferIPv4(ctx context.Context, network, addr string) (net.Conn, error) {
+	d := net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second}
+	switch network {
+	case "tcp", "tcp6":
+		c, err := d.DialContext(ctx, "tcp4", addr)
+		if err == nil {
+			return c, nil
+		}
+		return d.DialContext(ctx, network, addr)
+	default:
+		return d.DialContext(ctx, network, addr)
+	}
+}
+
+// NewHTTPClient 供公网 Analyze/Download 使用。国内镜像 IPv6 会长时间挂死，优先 IPv4。
+func NewHTTPClient() *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			DialContext:           preferIPv4,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          32,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   20 * time.Second,
+			ResponseHeaderTimeout: 60 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+		},
+	}
+}
 
 func Client(c *http.Client) *http.Client {
 	if c != nil {
 		return c
 	}
-	return http.DefaultClient
+	return NewHTTPClient()
 }
 
 func NewRequest(ctx context.Context, method, rawURL string) (*http.Request, error) {

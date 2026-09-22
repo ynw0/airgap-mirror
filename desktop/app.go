@@ -40,7 +40,7 @@ func (a *App) startup(ctx context.Context) {
 	if err == nil {
 		root = filepath.Join(root, "AirgapMirror")
 		var workspace *mirrorclient.Workspace
-		workspace, err = mirrorclient.OpenWorkspace(ctx, root, http.DefaultClient)
+		workspace, err = mirrorclient.OpenWorkspace(ctx, root, nil)
 		if err == nil {
 			a.mu.Lock()
 			a.workspace = workspace

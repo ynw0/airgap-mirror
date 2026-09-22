@@ -13,6 +13,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/ynw0/airgap-mirror/internal/adapters/common"
 	"github.com/ynw0/airgap-mirror/internal/domain"
 	"github.com/ynw0/airgap-mirror/internal/ports"
 	"github.com/ynw0/airgap-mirror/internal/service"
@@ -71,7 +72,7 @@ func OpenWorkspace(ctx context.Context, root string, httpClient *http.Client) (*
 		return nil, err
 	}
 	if httpClient == nil {
-		httpClient = http.DefaultClient
+		httpClient = common.NewHTTPClient()
 	}
 	// busy_timeout 写在 DSN 上，连接池里每条连接都会带上。
 	db, err := sql.Open("sqlite", filepath.Join(abs, "client.sqlite")+"?_pragma=busy_timeout(60000)")
