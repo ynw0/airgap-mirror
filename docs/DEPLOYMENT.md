@@ -73,6 +73,8 @@ sudo -u airgap-mirror env "$(cat /etc/airgap-mirror/agent.env)" \
   mirrorctl -url http://127.0.0.1:8787 sources
 ```
 
+浏览器打开 `http://127.0.0.1:8787/`，或经 Apache 打开 `https://repo.internal/mirror-control/`。页面使用同一 Bearer Token。填写仓库父目录后扫描：APT 按每个套件列出，PyPI 和 Maven 可以建源；Jenkins、Conda、Gradle 发行包只显示、不建源。上游地址、对外地址和签名私钥需要填写。确认建源后可以对该源清点。
+
 ## 3. Apache2 集成
 
 启用模块：

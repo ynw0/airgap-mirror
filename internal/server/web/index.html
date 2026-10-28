@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AirGap Mirror</title>
+  <style>
+    :root { color-scheme: dark; font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif; color: #e8edf5; background: #0c1017; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: radial-gradient(circle at top right, #182232 0, #0c1017 42%); }
+    header, main { width: min(1100px, calc(100% - 32px)); margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: end; padding: 28px 0 8px; }
+    h1 { margin: 0; font-size: 28px; letter-spacing: -.03em; }
+    h2 { margin: 0 0 12px; font-size: 18px; }
+    p { color: #8d9aab; line-height: 1.5; }
+    code { font-family: Consolas, "Cascadia Code", monospace; }
+    .card { background: #121922; border: 1px solid #243041; border-radius: 14px; padding: 16px; margin: 14px 0; }
+    .row { display: flex; gap: 10px; align-items: end; }
+    label { display: flex; flex-direction: column; gap: 6px; color: #aab6c6; font-size: 13px; flex: 1; }
+    input, select { width: 100%; border: 1px solid #2e394a; background: #0f151e; color: #e6edf7; border-radius: 8px; padding: 9px 10px; }
+    button { border: 1px solid #344154; background: #161e29; color: #dce5f2; border-radius: 8px; padding: 9px 14px; cursor: pointer; }
+    button.primary { background: #2c64d8; border-color: #3973e7; color: white; }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #243041; vertical-align: top; }
+    th { color: #8290a2; font-weight: 600; font-size: 12px; }
+    .path { font-family: Consolas, monospace; font-size: 12px; color: #c5d2e4; word-break: break-all; }
+    .notice { color: #d7e4f8; }
+    .error { color: #ffb4b4; }
+    .cols { display: grid; grid-template-columns: 1.3fr .7fr; gap: 14px; }
+    .check { flex-direction: row; align-items: center; gap: 8px; }
+    .check input { width: auto; }
+    @media (max-width: 800px) { .cols, .row { display: block; } button { margin-top: 8px; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>仓库扫描</h1>
+      <p>填写磁盘目录，认出已有仓库。确认上游地址、对外地址和签名私钥后才建源。</p>
+    </div>
+  </header>
+  <main>
+    <section class="card">
+      <div class="row">
+        <label>访问令牌<input id="token" type="password" autocomplete="current-password"></label>
+        <button id="saveToken" class="primary">保存令牌</button>
+        <button id="reloadSources">刷新已登记源</button>
+      </div>
+    </section>
+    <section class="card">
+      <h2>已登记的源</h2>
+      <div id="sources"><p>保存令牌后显示。</p></div>
+    </section>
+    <section class="card">
+      <h2>扫描目录</h2>
+      <div class="row">
+        <label>目录<input id="path" placeholder="/mnt/disk1"></label>
+        <button id="scan" class="primary">扫描</button>
+      </div>
+      <p id="scanNote"></p>
+    </section>
+    <div class="cols">
+      <section class="card">
+        <h2>可以建源</h2>
+        <div id="creatable"><p>尚未扫描。</p></div>
+        <h2>认出来但当前接不住</h2>
+        <div id="unsupported"></div>
+        <h2>未识别</h2>
+        <div id="unrecognized"></div>
+      </section>
+      <section class="card">
+        <h2>建源</h2>
+        <div id="form"><p>从左侧选择一条可以建源的结果。</p></div>
+      </section>
+    </div>
+    <p id="message" class="notice"></p>
+  </main>
+  <script>
+    const tokenEl = document.querySelector('#token')
+    const pathEl = document.querySelector('#path')
+    const messageEl = document.querySelector('#message')
+    tokenEl.value = sessionStorage.getItem('airgapToken') || ''
+    let scanResult = null
+    let selected = -1
+
+    document.querySelector('#saveToken').onclick = () => {
+      sessionStorage.setItem('airgapToken', tokenEl.value.trim())
+      loadSources()
+    }
+    document.querySelector('#reloadSources').onclick = loadSources
+    document.querySelector('#scan').onclick = scan
+
+    function headers() {
+      return { 'Authorization': 'Bearer ' + tokenEl.value.trim(), 'Content-Type': 'application/json' }
+    }
+    async function api(method, url, body) {
+      const resp = await fetch(url, { method, headers: headers(), body: body == null ? undefined : JSON.stringify(body) })
+      const text = await resp.text()
+      let data = null
+      if (text) { try { data = JSON.parse(text) } catch { data = { error: text } } }
+      if (!resp.ok) throw new Error((data && data.error) || resp.statusText)
+      return data
+    }
+    function say(text, bad) {
+      messageEl.textContent = text || ''
+      messageEl.className = bad ? 'error' : 'notice'
+    }
+    async function loadSources() {
+      try {
+        const rows = await api('GET', 'api/v1/sources') || []
+        const host = document.querySelector('#sources')
+        if (!rows.length) { host.innerHTML = '<p>还没有源。</p>'; return }
+        host.innerHTML = table(rows.map(s => [s.name, s.type + ' / ' + s.provider, s.rootPath || '', s.publicUrl || '']), ['名称', '类型', '目录', '对外地址'])
+      } catch (e) { say(e.message, true) }
+    }
+    function table(rows, heads) {
+      const h = '<tr>' + heads.map(x => '<th>' + escapeHtml(x) + '</th>').join('') + '</tr>'
+      const b = rows.map(row => '<tr>' + row.map(cell => '<td class="path">' + escapeHtml(String(cell ?? '')) + '</td>').join('') + '</tr>').join('')
+      return '<table>' + h + b + '</table>'
+    }
+    function escapeHtml(s) {
+      return s.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]))
+    }
+    async function scan() {
+      say('')
+      selected = -1
+      document.querySelector('#form').innerHTML = '<p>从左侧选择一条可以建源的结果。</p>'
+      try {
+        scanResult = await api('POST', 'api/v1/discover', { path: pathEl.value.trim() })
+        document.querySelector('#scanNote').textContent = scanResult.truncated ? '结果已截断，目录太大。' : ''
+        renderHits('creatable', scanResult.creatable, true)
+        renderHits('unsupported', scanResult.unsupported, false)
+        renderHits('unrecognized', scanResult.unrecognized, false)
+      } catch (e) { say(e.message, true) }
+    }
+    function renderHits(id, rows, selectable) {
+      const host = document.querySelector('#' + id)
+      if (!rows || !rows.length) { host.innerHTML = '<p>无</p>'; return }
+      const body = rows.map((item, i) => {
+        const where = item.suite ? item.path + ' · ' + item.suite : item.path
+        const extra = [item.detail, (item.architectures || []).join(' '), (item.components || []).join(' ')].filter(Boolean).join(' · ')
+        const button = selectable && item.type ? '<button data-i="' + i + '">选择</button>' : ''
+        return '<tr><td>' + escapeHtml(item.name || item.kind) + '<br><span class="path">' + escapeHtml(where) + '</span></td><td>' + escapeHtml(extra) + '</td><td>' + button + '</td></tr>'
+      }).join('')
+      host.innerHTML = '<table><tr><th>仓库</th><th>识别</th><th></th></tr>' + body + '</table>'
+      if (!selectable) return
+      host.querySelectorAll('button').forEach(btn => btn.onclick = () => selectCreatable(Number(btn.dataset.i)))
+    }
+    function selectCreatable(index) {
+      selected = index
+      const item = scanResult.creatable[index]
+      const apt = item.type === 'apt'
+      const pypi = item.type === 'pypi'
+      const maven = item.type === 'maven'
+      document.querySelector('#form').innerHTML = `
+        <p class="path">${escapeHtml(item.path)}</p>
+        <label>名称<input id="f-name" value="${escapeAttr(item.name)}"></label>
+        <label>上游地址<input id="f-upstream" placeholder="https://..."></label>
+        <label>对外地址<input id="f-public" placeholder="http://仓库主机/..."></label>
+        ${apt ? '<label>签名私钥<input id="f-key" value="/etc/airgap-mirror/apt.key"></label><label class="check"><input id="f-pool" type="checkbox">清点时管理 pool</label>' : ''}
+        ${pypi ? '<label>平台标签<input id="f-platforms" placeholder="manylinux2014_x86_64, any"></label><label class="check"><input id="f-sdist" type="checkbox">包含源码包</label>' : ''}
+        ${maven ? '<label>上游清单 indexUrl<input id="f-index" placeholder="https://上游/mirror-index.ndjson"></label>' : ''}
+        <p>${escapeHtml(summary(item))}</p>
+        <button id="create" class="primary">建源</button>
+        <div id="created"></div>`
+      document.querySelector('#create').onclick = () => createSource(item)
+    }
+    function summary(item) {
+      if (item.type === 'apt') return '套件 ' + item.suite + ' · ' + item.releaseMode + ' · ' + item.architectures.join(', ') + ' · ' + item.components.join(', ') + ' · 源码包 ' + (item.includeSource ? '是' : '否')
+      if (item.type === 'pypi') return item.detail
+      if (item.type === 'maven') return item.detail
+      return ''
+    }
+    function escapeAttr(s) { return escapeHtml(s).replace(/"/g, '&quot;') }
+    async function createSource(item) {
+      const value = id => document.querySelector(id).value.trim()
+      const body = { name: value('#f-name'), type: item.type, provider: item.provider, upstreamUrl: value('#f-upstream'), rootPath: item.path, publicUrl: value('#f-public'), enabled: true, config: {} }
+      if (item.type === 'apt') {
+        body.config = { suite: item.suite, releaseMode: item.releaseMode, gcOwnsPool: document.querySelector('#f-pool').checked, architectures: item.architectures, components: item.components, includeSource: item.includeSource, signingKeyFile: value('#f-key') }
+      } else if (item.type === 'pypi') {
+        body.config = { platforms: value('#f-platforms').split(',').map(s => s.trim()).filter(Boolean), includeSdist: document.querySelector('#f-sdist').checked }
+      } else if (item.type === 'maven') {
+        body.config = { indexUrl: value('#f-index'), inventoryMode: 'filesystem' }
+      }
+      try {
+        const created = await api('POST', 'api/v1/sources', body)
+        say('已建源 ' + created.id)
+        document.querySelector('#created').innerHTML = '<p>源 ' + escapeHtml(created.id) + '</p><button id="inventory">开始清点</button>'
+        document.querySelector('#inventory').onclick = () => startInventory(created.id)
+        loadSources()
+      } catch (e) { say(e.message, true) }
+    }
+    async function startInventory(id) {
+      try {
+        const job = await api('POST', 'api/v1/sources/' + id + '/inventory')
+        say('清点已开始 ' + (job.id || ''))
+      } catch (e) { say(e.message, true) }
+    }
+    if (tokenEl.value) loadSources()
+  </script>
+</body>
+</html>

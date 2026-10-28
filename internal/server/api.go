@@ -39,6 +39,7 @@ func (a *API) now() time.Time {
 }
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", a.ui)
 	mux.HandleFunc("GET /api/v1/health", a.health)
 	// npm metadata is a repository data-plane endpoint; package clients do not use the Agent bearer token.
 	mux.HandleFunc("GET /npm/{sourceID}/-/ping", a.npmPing)
@@ -46,6 +47,7 @@ func (a *API) Handler() http.Handler {
 	secure := func(h http.HandlerFunc) http.Handler { return a.auth(h) }
 	mux.Handle("GET /api/v1/capacity", secure(a.capacity))
 	mux.Handle("GET /api/v1/sources", secure(a.sourcesList))
+	mux.Handle("POST /api/v1/discover", secure(a.discover))
 	mux.Handle("POST /api/v1/sources", secure(a.sourcesCreate))
 	mux.Handle("GET /api/v1/sources/{id}", secure(a.sourceGet))
 	mux.Handle("PUT /api/v1/sources/{id}", secure(a.sourceUpdate))
