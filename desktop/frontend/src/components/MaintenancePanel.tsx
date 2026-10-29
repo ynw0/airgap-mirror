@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { app } from '../backend'
 import { errorText, formatBytes, formatCount, formatDate, formatJobKind, formatStatus, shortID } from '../format'
+import { groupByRoot } from '../groups'
 import type { AgentOverview, GCCandidatesPage, MaintenanceJob } from '../types'
 
 type Props = { overview: AgentOverview | null }
@@ -133,9 +134,9 @@ export function MaintenancePanel({ overview }: Props) {
       <div className="card-title"><span>维护</span><span>清点与物理回收均在内网代理执行</span></div>
       <div className="form-grid">
         <label>源<select value={sourceID} onChange={e => setSourceID(e.target.value)} disabled={!overview || busy}>
-          {(overview?.sources ?? []).map(x => <option key={x.source.id} value={x.source.id}>{x.source.name}</option>)}
+          {groupByRoot(overview?.sources ?? []).map(group => <optgroup key={group.path} label={group.path}>{group.items.map(x => <option key={x.source.id} value={x.source.id}>{x.source.name}</option>)}</optgroup>)}
         </select></label>
-        <div className="span-2"><p>清点会在临时索引中完整重建，成功后才替换线上目录。回收默认只列出候选，不删除文件。</p>{source?.source.type === 'apt' && <small>APT 默认不清理共享软件包目录；仅当源配置勾选「允许回收软件包目录」时才会物理删除。</small>}</div>
+        <div className="span-2"><p>清点只统计磁盘上实际有的文件。Release 里写了但目录不存在的组件会跳过。大仓库核对会花很长时间。回收默认只列出候选，不删除文件。</p>{source?.source.type === 'apt' && <small>APT 默认不清理共享软件包目录；仅当源配置勾选「允许回收软件包目录」时才会物理删除。</small>}</div>
         <div className="button-row align-end">
           <button disabled={!sourceID || !!activeJob || busy} onClick={startInventory}>重新清点</button>
           <button disabled={!sourceID || !!activeJob || busy} onClick={() => startGC(false)}>回收预览</button>

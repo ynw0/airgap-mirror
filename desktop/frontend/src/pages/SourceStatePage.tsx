@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { app } from '../backend'
 import { MaintenancePanel } from '../components/MaintenancePanel'
 import { SourceEditor } from '../components/SourceEditor'
-import { errorText, formatBytes, formatCount, formatCursorKind, formatDate, formatProvider, formatSourceType, formatStatus, shortID } from '../format'
+import { errorText, formatBytes, formatCount, formatDate, formatStatus, shortID } from '../format'
+import { groupByRoot } from '../groups'
 import type { AgentOverview, Epoch, Source, SourceInput } from '../types'
 
 type Props = {
@@ -57,7 +58,7 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged }: Prop
     try {
       const value = await app().ConnectWithPassword(baseURL, username, password)
       onOverview(value)
-      setSelected(new Set(value.sources.filter(x => x.source.enabled).map(x => x.source.id)))
+      setSelected(new Set())
     } catch (e) { setMessage(errorText(e)) } finally { setBusy(false) }
   }
   async function refresh() {
@@ -140,24 +141,28 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged }: Prop
     <div className="card table-card">
       <div className="card-title">
         <span>镜像源</span>
-        <div className="button-row">{overview ? <><span>{overview.sources.length} 个源</span><button disabled={busy} onClick={() => setEditor('create')}>新建源</button></> : <span>等待连接</span>}</div>
+        <div className="button-row">{overview ? <>
+          <span>{groupByRoot(overview.sources).length} 个仓库 · {overview.sources.length} 个套件</span>
+          {overview.sources[0] && <span>{formatBytes(overview.sources[0].capacity.freeBytes)} 可用</span>}
+          <button disabled={busy} onClick={() => setEditor('create')}>新建源</button>
+        </> : <span>等待连接</span>}</div>
       </div>
-      <div className="table-wrap"><table><thead><tr><th></th><th>源</th><th>类型</th><th>当前游标</th><th>对象 / 数据量</th><th>磁盘容量</th><th>进行中的同步</th><th>更新时间</th><th></th></tr></thead>
-        <tbody>{overview?.sources.length ? overview.sources.map(row => {
-          const used = Math.max(0, row.capacity.totalBytes - row.capacity.freeBytes)
-          const pct = row.capacity.totalBytes ? Math.min(100, used / row.capacity.totalBytes * 100) : 0
-          return <tr key={row.source.id}>
-            <td><input type="checkbox" checked={selected.has(row.source.id)} onChange={e => setSelected(prev => { const n = new Set(prev); e.target.checked ? n.add(row.source.id) : n.delete(row.source.id); return n })} /></td>
-            <td><strong>{row.source.name}</strong><small>{shortID(row.source.id)}</small></td>
-            <td><span className="pill">{formatSourceType(row.source.type)}</span><small>{formatProvider(row.source.provider)}</small></td>
-            <td><code>{formatCursorKind(row.state.liveCursor.kind)}</code><small className="mono clip">{row.state.liveCursor.value || '∅'}</small></td>
-            <td>{formatCount(row.state.liveObjects)}<small>{formatBytes(row.state.liveBytes)}</small></td>
-            <td>{formatBytes(row.capacity.freeBytes)} 可用<small>{formatBytes(row.capacity.totalBytes)} 总量 · {pct.toFixed(1)}% 已用</small></td>
-            <td>{row.state.activeEpochId ? <code>{shortID(row.state.activeEpochId)}</code> : '—'}</td>
-            <td>{formatDate(row.state.updatedAt)}</td>
-            <td><div className="button-row"><button disabled={busy} onClick={() => setEditor(row.source)}>编辑</button><button className="danger-ghost" disabled={busy || !!row.state.activeEpochId} onClick={() => void deleteSource(row.source)}>删除</button></div></td>
+      <p>装软件用 http://mirror.costar.com/mirror-list 里的脚本。这里的对象数要等清点成功后才有数字。磁盘上没有的组件不会再让清点整次失败。</p>
+      <div className="table-wrap"><table><thead><tr><th></th><th>仓库</th><th>已清点</th><th>更新时间</th></tr></thead>
+        <tbody>{overview?.sources.length ? groupByRoot(overview.sources).map(group => {
+          const ids = group.items.map(row => row.source.id)
+          const objects = group.items.reduce((n, row) => n + row.state.liveObjects, 0)
+          const bytes = group.items.reduce((n, row) => n + row.state.liveBytes, 0)
+          const updated = group.items.map(row => row.state.updatedAt).sort().at(-1) || ''
+          return <tr key={group.path}>
+            <td><input type="checkbox" checked={ids.every(id => selected.has(id))} onChange={e => setSelected(prev => { const n = new Set(prev); ids.forEach(id => e.target.checked ? n.add(id) : n.delete(id)); return n })} /></td>
+            <td><strong>{group.path}</strong><small>{group.items.length} 个套件</small>
+              <details><summary>查看套件</summary><ul className="suite-list">{group.items.map(row => <li key={row.source.id}><span>{row.source.name}</span><span className="button-row"><button disabled={busy} onClick={() => setEditor(row.source)}>编辑</button><button className="danger-ghost" disabled={busy || !!row.state.activeEpochId} onClick={() => void deleteSource(row.source)}>删除</button></span></li>)}</ul></details>
+            </td>
+            <td>{formatCount(objects)}<small>{formatBytes(bytes)}</small></td>
+            <td>{formatDate(updated)}</td>
           </tr>
-        }) : <tr><td colSpan={9} className="empty">连接内网代理后显示源状态。</td></tr>}</tbody>
+        }) : <tr><td colSpan={4} className="empty">连接内网代理后显示源状态。</td></tr>}</tbody>
       </table></div>
     </div>
 
@@ -170,7 +175,7 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged }: Prop
       </div>
       <div className="form-grid">
         <label>源<select value={epochSourceID} onChange={e => setEpochSourceID(e.target.value)} disabled={busy}>
-          {(overview.sources ?? []).map(x => <option key={x.source.id} value={x.source.id}>{x.source.name}{x.state.activeEpochId ? ' · 进行中' : ''}</option>)}
+          {groupByRoot(overview.sources ?? []).map(group => <optgroup key={group.path} label={group.path}>{group.items.map(x => <option key={x.source.id} value={x.source.id}>{x.source.name}{x.state.activeEpochId ? ' · 进行中' : ''}</option>)}</optgroup>)}
         </select></label>
       </div>
       <div className="table-wrap"><table><thead><tr><th>同步任务</th><th>状态</th><th>基准 → 目标</th><th>数据量</th><th>分批</th><th>创建时间</th><th></th></tr></thead>

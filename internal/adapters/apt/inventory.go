@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -15,6 +17,9 @@ import (
 	"github.com/ynw0/airgap-mirror/internal/domain"
 	"github.com/ynw0/airgap-mirror/internal/ports"
 )
+
+// errNotOnDisk 表示 Release 或 Packages 点名的文件不在磁盘上。利旧仓库允许缺文件，清点跳过它。
+var errNotOnDisk = errors.New("apt object not on disk")
 
 func (a *Adapter) Inventory(ctx context.Context, req ports.InventoryRequest, sink ports.CatalogBuildSink) (domain.CatalogStats, error) {
 	stats := domain.CatalogStats{SourceID: req.Source.ID}
@@ -47,6 +52,9 @@ func (a *Adapter) Inventory(ctx context.Context, req ports.InventoryRequest, sin
 	}
 	verifyStat := func(logical string, size int64) (time.Time, error) {
 		_, info, err := repo.Resolve(logical)
+		if errors.Is(err, os.ErrNotExist) {
+			return time.Time{}, fmt.Errorf("%s: %w", logical, errNotOnDisk)
+		}
 		if err != nil {
 			return time.Time{}, fmt.Errorf("APT inventory missing %s: %w", logical, err)
 		}
@@ -104,6 +112,9 @@ func (a *Adapter) Inventory(ctx context.Context, req ports.InventoryRequest, sin
 	for _, entry := range doc.Entries {
 		logical := path.Join(distBase, entry.Path)
 		updated, err := verifyStat(logical, entry.Size)
+		if errors.Is(err, errNotOnDisk) {
+			continue
+		}
 		if err != nil {
 			return stats, err
 		}
@@ -122,6 +133,9 @@ func (a *Adapter) Inventory(ctx context.Context, req ports.InventoryRequest, sin
 		if doc.AcquireByHash {
 			byHash := path.Join(path.Dir(logical), "by-hash", "SHA256", entry.SHA256)
 			byHashUpdated, statErr := verifyStat(byHash, entry.Size)
+			if errors.Is(statErr, errNotOnDisk) {
+				continue
+			}
 			if statErr != nil {
 				return stats, statErr
 			}
@@ -134,6 +148,9 @@ func (a *Adapter) Inventory(ctx context.Context, req ports.InventoryRequest, sin
 	for _, index := range parseIndexes {
 		logical := path.Join(distBase, index.Path)
 		f, _, err := repo.Open(logical)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return stats, err
 		}
@@ -162,6 +179,9 @@ func (a *Adapter) Inventory(ctx context.Context, req ports.InventoryRequest, sin
 					return domain.ErrInvalid
 				}
 				updated, statErr := verifyStat(logicalPath, size)
+				if errors.Is(statErr, errNotOnDisk) {
+					return nil
+				}
 				if statErr != nil {
 					return statErr
 				}
@@ -187,6 +207,9 @@ func (a *Adapter) Inventory(ctx context.Context, req ports.InventoryRequest, sin
 						return domain.ErrInvalid
 					}
 					updated, statErr := verifyStat(logicalPath, size)
+					if errors.Is(statErr, errNotOnDisk) {
+						continue
+					}
 					if statErr != nil {
 						return statErr
 					}

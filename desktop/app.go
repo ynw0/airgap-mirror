@@ -118,14 +118,20 @@ func loadAgentOverview(ctx context.Context, agent *mirrorclient.AgentClient) (Ag
 		return AgentOverview{}, err
 	}
 	views := make([]AgentSourceView, 0, len(sources))
+	capacityByRoot := map[string]domain.Capacity{}
 	for _, source := range sources {
 		state, stateErr := agent.SourceState(ctx, source.ID)
 		if stateErr != nil {
 			return AgentOverview{}, fmt.Errorf("read source state %s: %w", source.Name, stateErr)
 		}
-		capacity, capacityErr := agent.Capacity(ctx, source.ID)
-		if capacityErr != nil {
-			return AgentOverview{}, fmt.Errorf("read source capacity %s: %w", source.Name, capacityErr)
+		capacity, ok := capacityByRoot[source.RootPath]
+		if !ok {
+			var capacityErr error
+			capacity, capacityErr = agent.Capacity(ctx, source.ID)
+			if capacityErr != nil {
+				return AgentOverview{}, fmt.Errorf("read source capacity %s: %w", source.Name, capacityErr)
+			}
+			capacityByRoot[source.RootPath] = capacity
 		}
 		views = append(views, AgentSourceView{Source: source, State: state, Capacity: capacity})
 	}
