@@ -46,6 +46,11 @@ func NewAgent(baseURL, token string, httpClient *http.Client) (*AgentClient, err
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil, fmt.Errorf("代理地址必须是绝对 HTTP(S): %w", domain.ErrInvalid)
 	}
+	// 8787 只在服务器本机开放。别的电脑走网站上的 /mirror-control。
+	if (u.Path == "" || u.Path == "/") && u.Port() != "8787" {
+		u.Path = "/mirror-control"
+		baseURL = strings.TrimRight(u.String(), "/")
+	}
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}
@@ -142,8 +147,22 @@ func (c *AgentClient) Health(ctx context.Context) error {
 		return err
 	}
 	if payload.Status != "ok" {
-		return fmt.Errorf("unexpected agent health %q: %w", payload.Status, domain.ErrConflict)
+		return fmt.Errorf("agent health status %q: %w", payload.Status, domain.ErrInvalid)
 	}
+	return nil
+}
+
+func (c *AgentClient) Login(ctx context.Context, username, password string) error {
+	var out struct {
+		Token string `json:"token"`
+	}
+	if err := c.jsonRequest(ctx, http.MethodPost, "/api/v1/login", map[string]string{"username": username, "password": password}, &out); err != nil {
+		return err
+	}
+	if out.Token == "" {
+		return fmt.Errorf("登录没有返回口令: %w", domain.ErrInvalid)
+	}
+	c.Token = out.Token
 	return nil
 }
 

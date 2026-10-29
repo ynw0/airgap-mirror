@@ -147,6 +147,24 @@ func (a *App) ConnectAgent(baseURL, token string) (AgentOverview, error) {
 	return overview, nil
 }
 
+func (a *App) ConnectWithPassword(baseURL, username, password string) (AgentOverview, error) {
+	agent, err := mirrorclient.NewAgent(baseURL, "", http.DefaultClient)
+	if err != nil {
+		return AgentOverview{}, err
+	}
+	if err = agent.Login(a.ctx, username, password); err != nil {
+		return AgentOverview{}, err
+	}
+	overview, err := loadAgentOverview(a.ctx, agent)
+	if err != nil {
+		return AgentOverview{}, err
+	}
+	a.mu.Lock()
+	a.agent = agent
+	a.mu.Unlock()
+	return overview, nil
+}
+
 func (a *App) RefreshAgent() (AgentOverview, error) {
 	agent, err := a.agentRef()
 	if err != nil {

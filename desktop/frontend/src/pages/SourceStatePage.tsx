@@ -12,8 +12,9 @@ type Props = {
 }
 
 export function SourceStatePage({ overview, onOverview, onCapsuleChanged }: Props) {
-  const [baseURL, setBaseURL] = useState('http://127.0.0.1:8787')
-  const [token, setToken] = useState('')
+  const [baseURL, setBaseURL] = useState('http://mirror.costar.com')
+  const [username, setUsername] = useState('admin')
+  const [password, setPassword] = useState('')
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [destination, setDestination] = useState('')
   const [busy, setBusy] = useState(false)
@@ -54,7 +55,7 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged }: Prop
   async function connect() {
     setBusy(true); setMessage('')
     try {
-      const value = await app().ConnectAgent(baseURL, token)
+      const value = await app().ConnectWithPassword(baseURL, username, password)
       onOverview(value)
       setSelected(new Set(value.sources.filter(x => x.source.enabled).map(x => x.source.id)))
     } catch (e) { setMessage(errorText(e)) } finally { setBusy(false) }
@@ -121,13 +122,14 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged }: Prop
 
   return <section className="page-stack">
     <div className="page-header">
-      <div><h2>源状态</h2><p>连接内网代理，查看当前游标、容量并导出状态胶囊。</p></div>
+      <div><h2>源状态</h2><p>别的电脑请填网站地址，例如 http://mirror.costar.com 。不要填 8787，那个端口只在服务器自己身上开着。账号默认 admin，密码是服务器 /etc/airgap-mirror/agent.env 里的口令。</p></div>
       <span className={`connection ${overview?.connected ? 'ok' : ''}`}>{overview?.connected ? '已连接' : '未连接'}</span>
     </div>
 
     <div className="card form-grid agent-form">
-      <label>代理地址<input value={baseURL} onChange={e => setBaseURL(e.target.value)} disabled={!!overview} /></label>
-      <label>访问令牌<input type="password" value={token} onChange={e => setToken(e.target.value)} disabled={!!overview} placeholder="访问令牌" /></label>
+      <label>服务器地址<input value={baseURL} onChange={e => setBaseURL(e.target.value)} disabled={!!overview} placeholder="http://mirror.costar.com" /></label>
+      <label>账号<input value={username} onChange={e => setUsername(e.target.value)} disabled={!!overview} placeholder="admin" /></label>
+      <label>密码<input type="password" value={password} onChange={e => setPassword(e.target.value)} disabled={!!overview} /></label>
       <div className="button-row align-end">
         {!overview ? <button className="primary" disabled={busy} onClick={connect}>连接</button> : <>
           <button disabled={busy} onClick={refresh}>刷新</button><button className="danger-ghost" onClick={disconnect}>断开</button>

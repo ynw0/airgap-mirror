@@ -7,6 +7,7 @@ import type {
 type AppBridge = {
   Bootstrap(): Promise<Bootstrap>
   ConnectAgent(baseURL: string, token: string): Promise<AgentOverview>
+  ConnectWithPassword(baseURL: string, username: string, password: string): Promise<AgentOverview>
   RefreshAgent(): Promise<AgentOverview>
   DisconnectAgent(): Promise<void>
   CreateSource(input: SourceInput): Promise<AgentOverview>

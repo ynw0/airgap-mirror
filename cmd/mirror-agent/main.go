@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -74,7 +75,16 @@ func main() {
 	}
 	recoverCancel()
 
-	api := &appserver.API{Store: store, Catalog: store, Registry: registry, Registrar: service.BundleRegistrar{Store: store, Capacity: capacity, StagingRoot: staging}, Transfer: service.TransferService{Store: store}, Importer: importer, Capsules: service.CapsuleService{Store: store, Exporter: store, OutputDir: exports}, Capacity: capacity, BearerToken: token}
+	api := &appserver.API{
+		Store: store, Catalog: store, Registry: registry,
+		Registrar: service.BundleRegistrar{Store: store, Capacity: capacity, StagingRoot: staging},
+		Transfer:  service.TransferService{Store: store}, Importer: importer,
+		Capsules:         service.CapsuleService{Store: store, Exporter: store, OutputDir: exports},
+		Capacity:         capacity,
+		BearerToken:      token,
+		OperatorUser:     operatorUser(os.Getenv("AIRGAP_MIRROR_USER")),
+		OperatorPassword: os.Getenv("AIRGAP_MIRROR_PASSWORD"),
+	}
 	handler := appserver.WithMaintenance(api.Handler(), api, maintenanceRunner, store)
 	httpServer := &http.Server{Addr: listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, WriteTimeout: 0}
 	errCh := make(chan error, 1)
@@ -95,4 +105,12 @@ func main() {
 	if err = httpServer.Shutdown(shutdown); err != nil {
 		fmt.Fprintln(os.Stderr, "shutdown:", err)
 	}
+}
+
+func operatorUser(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "admin"
+	}
+	return name
 }

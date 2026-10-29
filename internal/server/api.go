@@ -19,16 +19,18 @@ import (
 )
 
 type API struct {
-	Store       ports.ServerStore
-	Catalog     ports.CatalogStore
-	Registry    ports.AdapterRegistry
-	Registrar   service.BundleRegistrar
-	Transfer    service.TransferService
-	Importer    service.ImportService
-	Capsules    service.CapsuleService
-	Capacity    ports.CapacityInspector
-	BearerToken string
-	Now         func() time.Time
+	Store            ports.ServerStore
+	Catalog          ports.CatalogStore
+	Registry         ports.AdapterRegistry
+	Registrar        service.BundleRegistrar
+	Transfer         service.TransferService
+	Importer         service.ImportService
+	Capsules         service.CapsuleService
+	Capacity         ports.CapacityInspector
+	BearerToken      string
+	OperatorUser     string
+	OperatorPassword string
+	Now              func() time.Time
 }
 
 func (a *API) now() time.Time {
@@ -40,6 +42,7 @@ func (a *API) now() time.Time {
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", a.ui)
+	mux.HandleFunc("POST /api/v1/login", a.login)
 	mux.HandleFunc("GET /api/v1/health", a.health)
 	// npm metadata is a repository data-plane endpoint; package clients do not use the Agent bearer token.
 	mux.HandleFunc("GET /npm/{sourceID}/-/ping", a.npmPing)
@@ -48,6 +51,7 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("GET /api/v1/capacity", secure(a.capacity))
 	mux.Handle("GET /api/v1/sources", secure(a.sourcesList))
 	mux.Handle("POST /api/v1/discover", secure(a.discover))
+	mux.Handle("POST /api/v1/resign", secure(a.resign))
 	mux.Handle("POST /api/v1/sources", secure(a.sourcesCreate))
 	mux.Handle("GET /api/v1/sources/{id}", secure(a.sourceGet))
 	mux.Handle("PUT /api/v1/sources/{id}", secure(a.sourceUpdate))
