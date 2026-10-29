@@ -55,12 +55,12 @@
     <section id="app" hidden>
       <section class="card">
         <h2>已登记的源</h2>
-        <p>这里是已经交给系统管理的源。复制配置后，客户端才能用本机钥匙安装。</p>
+        <p>系统已经记住的源。点「复制配置」，把命令贴到要装软件的电脑上。</p>
         <div id="sources"></div>
       </section>
       <section class="card">
         <h2>扫描磁盘上已有的仓库</h2>
-        <p>先填客户端访问这台服务器用的网站地址，再扫描。签名只换 InRelease，不重新下载软件包。PyPI 和 Maven 没有这层签名，保持原文件即可。</p>
+        <p>先填别的电脑访问这台服务器用的网站地址，再扫描。点「登记」只是记到上面的列表，不下载、不删除软件包。APT 用本机钥匙签名；Python 和 Maven 保持磁盘上的原文件。</p>
         <div class="row">
           <label>网站地址<input id="site" value="http://mirror.costar.com"></label>
           <label>磁盘目录<input id="path" value="/mnt/disk1"></label>
@@ -84,6 +84,8 @@
       themeBtn.textContent = next === 'dark' ? '切换亮色' : '切换暗色'
     }
     let token = sessionStorage.getItem('token') || ''
+    let lastScan = null
+    let knownKeys = new Set()
     if (token) showApp()
 
     function say(text, bad) {
@@ -164,14 +166,16 @@
       try {
         const rows = await api('GET', 'api/v1/sources') || []
         const host = document.querySelector('#sources')
-        if (!rows.length) { host.innerHTML = '<p>还没有登记。磁盘上已有的仓库可以只签名，不必全部登记。</p>'; return }
+        knownKeys = new Set(rows.map(src => sourceKey(src.rootPath, (src.config || {}).suite)))
+        if (!rows.length) { host.innerHTML = '<p>还没有登记。扫描下面的目录，再点「登记」。</p>'; return }
         host.innerHTML = rows.map(src => {
           const cfg = src.config || {}
           let command = src.publicUrl || ''
           if (src.type === 'apt') {
             command = 'deb [signed-by=/etc/apt/keyrings/airgap-mirror.gpg] ' + src.publicUrl + ' ' + (cfg.suite || '') + ' ' + (cfg.components || []).join(' ')
           } else if (src.type === 'pypi') {
-            command = 'pip install --index-url ' + src.publicUrl + '/simple --trusted-host ' + location.hostname
+            const index = String(src.publicUrl || '').endsWith('/simple') ? src.publicUrl : src.publicUrl + '/simple'
+            command = 'pip install --index-url ' + index + ' --trusted-host ' + location.hostname
           } else if (src.type === 'maven') {
             command = src.publicUrl
           }
@@ -193,7 +197,14 @@
         renderFound(result)
       } catch (e) { say(e.message, true) }
     }
+    function sourceKey(root, suite) { return (root || '') + '\n' + (suite || '') }
+    function titleOf(path) {
+      const root = (document.querySelector('#path').value || '').replace(/\/+$/, '')
+      if (root && path.startsWith(root + '/')) return path.slice(root.length + 1)
+      return path
+    }
     function renderFound(result) {
+      lastScan = result
       const site = siteValue()
       const groups = new Map()
       for (const item of result.creatable || []) {
@@ -204,20 +215,117 @@
       let html = ''
       for (const [path, items] of groups) {
         const kind = items[0].kind
-        const title = path.split('/').filter(Boolean).slice(-1)[0]
+        const title = titleOf(path)
+        const ready = items.filter(item => item.suite && item.architectures && item.architectures.length && item.releaseMode)
+        const pending = kind === 'apt'
+          ? ready.filter(item => !knownKeys.has(sourceKey(path, item.suite))).length
+          : (knownKeys.has(sourceKey(path, '')) ? 0 : 1)
+        const registerLabel = pending === 0 ? '已经登记' : '登记'
         if (kind === 'apt') {
-          const lines = items.map(item => aptLines(site, item)).join('\n')
+          const lines = ready.map(item => aptLines(site, item)).join('\n')
           const id = remember(lines)
-          html += '<div class="repo"><strong>' + escapeHtml(title) + '</strong> · ' + items.length + ' 个套件<div class="path">' + escapeHtml(path) + '</div><p>用本机钥匙重新签名后，客户端用下面的配置。软件包仍用磁盘上现成的。</p><button type="button" data-resign="' + escapeHtml(path) + '">用本机钥匙重新签名</button> <button type="button" data-copy="' + id + '">复制全部 apt 配置</button><details><summary>查看套件</summary><pre>' + escapeHtml(lines) + '</pre></details></div>'
+          html += '<div class="repo"><strong>' + escapeHtml(title) + '</strong> · ' + ready.length + ' 个套件<div class="path">' + escapeHtml(path) + '</div><p>登记后出现在上面的列表。签名只改 InRelease，软件包仍用磁盘上现成的。上游先记成这台服务器。</p><button type="button" class="primary" data-register="' + escapeHtml(path) + '"' + (pending === 0 ? ' disabled' : '') + '>' + registerLabel + '</button> <button type="button" data-resign="' + escapeHtml(path) + '">用本机钥匙重新签名</button> <button type="button" data-copy="' + id + '">复制全部 apt 配置</button><details><summary>查看套件</summary><pre>' + escapeHtml(lines) + '</pre></details></div>'
         } else {
-          html += '<div class="repo"><strong>' + escapeHtml(title) + '</strong><div class="path">' + escapeHtml(path) + '</div><p>' + escapeHtml(items[0].detail || '') + '</p></div>'
+          html += '<div class="repo"><strong>' + escapeHtml(title) + '</strong><div class="path">' + escapeHtml(path) + '</div><p>' + escapeHtml(items[0].detail || '') + ' 登记后不重新下载。</p><button type="button" class="primary" data-register="' + escapeHtml(path) + '"' + (pending === 0 ? ' disabled' : '') + '>' + registerLabel + '</button></div>'
         }
       }
       const blocked = (result.unsupported || []).map(item => escapeHtml(item.name) + '：' + escapeHtml(item.detail)).join('<br>')
       if (blocked) html += '<div class="repo"><strong>现在不能接入</strong><p>' + blocked + '</p></div>'
-      host.innerHTML = html || '<p>没有认出可签名的 APT 仓库。</p>'
+      host.innerHTML = html || '<p>这个目录里没有认出可以登记的仓库。</p>'
+      host.querySelectorAll('[data-register]').forEach(btn => btn.onclick = () => registerGroup(btn.dataset.register, btn))
       host.querySelectorAll('[data-resign]').forEach(btn => btn.onclick = () => resign(btn.dataset.resign, btn))
       host.querySelectorAll('[data-copy]').forEach(btn => btn.onclick = () => copyText(Number(btn.dataset.copy)))
+    }
+    function publicUrlFor(path, kind) {
+      return siteValue() + '/' + publicPath(path, kind)
+    }
+    async function registerGroup(path, btn) {
+      const items = ((lastScan && lastScan.creatable) || []).filter(item => item.path === path)
+      if (!items.length) return
+      btn.disabled = true
+      const kind = items[0].kind
+      const failures = []
+      let created = 0
+      let skipped = 0
+      say('正在登记，套件多时会等一会儿')
+      try {
+        if (kind === 'apt') {
+          for (const item of items) {
+            if (!item.suite || !item.releaseMode || !item.architectures || !item.architectures.length || !item.components || !item.components.length) {
+              failures.push((item.suite || item.name) + ' 套件信息不完整')
+              continue
+            }
+            if (knownKeys.has(sourceKey(path, item.suite))) { skipped++; continue }
+            const publicUrl = publicUrlFor(path, 'apt')
+            try {
+              await api('POST', 'api/v1/sources', {
+                name: item.name,
+                type: 'apt',
+                provider: 'apt-generic',
+                upstreamUrl: publicUrl,
+                rootPath: path,
+                publicUrl: publicUrl,
+                enabled: true,
+                config: {
+                  suite: item.suite,
+                  releaseMode: item.releaseMode,
+                  gcOwnsPool: false,
+                  architectures: item.architectures,
+                  components: item.components,
+                  includeSource: !!item.includeSource,
+                  signingKeyFile: '/etc/airgap-mirror/apt.key'
+                }
+              })
+              knownKeys.add(sourceKey(path, item.suite))
+              created++
+            } catch (e) { failures.push(item.name + ' ' + e.message) }
+          }
+        } else if (kind === 'pypi') {
+          if (knownKeys.has(sourceKey(path, ''))) skipped++
+          else {
+            const publicUrl = publicUrlFor(path, 'pypi')
+            await api('POST', 'api/v1/sources', {
+              name: titleOf(path),
+              type: 'pypi',
+              provider: 'pypi',
+              upstreamUrl: publicUrl + '/simple',
+              rootPath: path,
+              publicUrl: publicUrl + '/simple',
+              enabled: true,
+              config: {
+                platforms: ['py3-none-any', 'any', 'manylinux_2_28_x86_64', 'manylinux_2_28_aarch64', 'linux_x86_64', 'linux_aarch64'],
+                includeSdist: true
+              }
+            })
+            knownKeys.add(sourceKey(path, ''))
+            created++
+          }
+        } else if (kind === 'maven') {
+          if (knownKeys.has(sourceKey(path, ''))) skipped++
+          else {
+            const publicUrl = publicUrlFor(path, 'maven')
+            await api('POST', 'api/v1/sources', {
+              name: titleOf(path),
+              type: 'maven',
+              provider: 'maven-generic',
+              upstreamUrl: publicUrl,
+              rootPath: path,
+              publicUrl: publicUrl,
+              enabled: true,
+              config: { indexUrl: publicUrl, inventoryMode: 'filesystem' }
+            })
+            knownKeys.add(sourceKey(path, ''))
+            created++
+          }
+        }
+        await loadSources()
+        if (lastScan) renderFound(lastScan)
+        if (failures.length) say('登记了 ' + created + ' 个，跳过 ' + skipped + ' 个。' + failures.join('；'), true)
+        else say('登记了 ' + created + ' 个，跳过已有的 ' + skipped + ' 个')
+      } catch (e) {
+        say(e.message, true)
+        btn.disabled = false
+      }
     }
     async function resign(path, btn) {
       btn.disabled = true

@@ -157,7 +157,7 @@ func classify(dir string, b *budget) []Candidate {
 			Path:     dir,
 			Kind:     "pypi",
 			Name:     filepath.Base(dir),
-			Detail:   "检测到 simple/。平台标签和是否包含源码包需要填写后才能建源。",
+			Detail:   "Python 包目录，里面有 simple/。",
 			Type:     "pypi",
 			Provider: "pypi",
 		}}
@@ -195,7 +195,7 @@ func classify(dir string, b *budget) []Candidate {
 			Path:     dir,
 			Kind:     "maven",
 			Name:     filepath.Base(dir),
-			Detail:   "检测到 maven-metadata.xml。建源需要填写上游清单 indexUrl；已有文件用 filesystem 清点。",
+			Detail:   "Maven 包目录，里面有 maven-metadata.xml。",
 			Type:     "maven",
 			Provider: "maven-generic",
 		}}
