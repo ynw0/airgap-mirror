@@ -19,6 +19,10 @@ type publicSourceView struct {
 	Components []string `json:"components,omitempty"`
 }
 
+func (a *API) legacySourcesRedirect(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "/mirror-list", http.StatusFound)
+}
+
 func (a *API) publicPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

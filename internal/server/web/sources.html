@@ -37,7 +37,7 @@
   <header>
     <h1>已登记的源</h1>
     <span>
-      <a href="./">管理</a>
+      <a id="home" href="/mirror-control/">管理</a>
       <button id="theme" type="button">切换亮色</button>
     </span>
   </header>
@@ -62,6 +62,8 @@
       localStorage.setItem('theme', next)
       themeBtn.textContent = next === 'dark' ? '切换亮色' : '切换暗色'
     }
+    const apiBase = location.port === '8787' ? '' : '/mirror-control'
+    document.querySelector('#home').href = location.port === '8787' ? '/' : '/mirror-control/'
     document.querySelector('#pageUrl').textContent = location.href
     const copies = []
     function remember(text) { copies.push(text); return copies.length - 1 }
@@ -155,12 +157,12 @@
       const copyAll = document.querySelector('#copyAll')
       try {
         const [rows, keyResp] = await Promise.all([
-          fetch('api/v1/public/sources').then(async resp => {
+          fetch(apiBase + '/api/v1/public/sources').then(async resp => {
             const data = await resp.json()
             if (!resp.ok) throw new Error(data.error || '读不到源列表')
             return data
           }),
-          fetch('api/v1/public/apt-key.asc').then(async resp => {
+          fetch(apiBase + '/api/v1/public/apt-key.asc').then(async resp => {
             const text = await resp.text()
             if (!resp.ok) return ''
             return text
