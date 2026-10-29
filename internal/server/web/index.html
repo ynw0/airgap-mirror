@@ -19,12 +19,14 @@
     body { margin: 0; font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif; background: var(--bg); color: var(--text); }
     header, main { width: min(980px, calc(100% - 28px)); margin: 0 auto; }
     header { display: flex; justify-content: space-between; align-items: center; padding: 22px 0 8px; }
+    header span { display: flex; gap: 12px; align-items: center; }
     h1 { margin: 0; font-size: 26px; }
     h2 { margin: 0 0 10px; font-size: 18px; }
     p { color: var(--muted); line-height: 1.55; }
     .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin: 12px 0; }
     label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; margin: 8px 0; }
     input { border: 1px solid var(--line); background: var(--field); color: var(--text); border-radius: 8px; padding: 10px; font: inherit; }
+    a { color: var(--text); }
     button { border: 1px solid var(--line); background: var(--btn); color: var(--text); border-radius: 8px; padding: 9px 14px; cursor: pointer; font: inherit; }
     button.primary { background: var(--primary); border-color: var(--primary); color: white; }
     button:disabled { opacity: .5; cursor: not-allowed; }
@@ -40,12 +42,16 @@
 <body>
   <header>
     <h1>软件源</h1>
-    <button id="theme" type="button">切换亮色</button>
+    <span>
+      <a href="sources">已登记的源</a>
+      <button id="theme" type="button">切换亮色</button>
+    </span>
   </header>
   <main>
     <section class="card" id="loginCard">
       <h2>登录</h2>
       <p>账号默认是 admin。密码在服务器文件 /etc/airgap-mirror/agent.env 里：有 AIRGAP_MIRROR_PASSWORD 就用它，没有就用 AIRGAP_MIRROR_TOKEN 那一行。</p>
+      <p><a href="sources">不登录查看已登记的源，并复制一键配置脚本。</a></p>
       <div class="row">
         <label>账号<input id="user" value="admin"></label>
         <label>密码<input id="pass" type="password"></label>

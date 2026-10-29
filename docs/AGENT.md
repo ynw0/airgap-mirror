@@ -10,7 +10,7 @@ sudo systemctl enable --now airgap-mirror-agent
 sudo systemctl restart airgap-mirror-agent
 ```
 
-浏览器打开 `http://127.0.0.1:8787/`。别的电脑打开 `http://mirror.costar.com/mirror-control/`。
+浏览器打开 `http://127.0.0.1:8787/`。别的电脑打开 `http://mirror.costar.com/mirror-control/`。不登录的源列表在 `http://mirror.costar.com/mirror-control/sources`，那里可以复制配置脚本。
 
 账号是 `admin`。密码在 `/etc/airgap-mirror/agent.env`：有 `AIRGAP_MIRROR_PASSWORD` 用它，没有就用 `AIRGAP_MIRROR_TOKEN`。
 

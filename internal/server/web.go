@@ -11,6 +11,9 @@ import (
 //go:embed web/index.html
 var indexHTML []byte
 
+//go:embed web/sources.html
+var sourcesHTML []byte
+
 func (a *API) ui(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

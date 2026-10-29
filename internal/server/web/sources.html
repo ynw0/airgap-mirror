@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>已登记的源</title>
+  <style>
+    :root, [data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0c1017; --card: #121922; --line: #243041; --text: #e8edf5; --muted: #8d9aab;
+      --btn: #161e29; --primary: #2c64d8;
+    }
+    [data-theme="light"] {
+      color-scheme: light;
+      --bg: #f4f6f8; --card: #fff; --line: #d5dde6; --text: #1c2430; --muted: #5c6b7c;
+      --btn: #eef2f6; --primary: #1d4ed8;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif; background: var(--bg); color: var(--text); }
+    header, main { width: min(980px, calc(100% - 28px)); margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; padding: 22px 0 8px; }
+    header span { display: flex; gap: 12px; align-items: center; }
+    h1 { margin: 0; font-size: 26px; }
+    p { color: var(--muted); line-height: 1.55; }
+    a { color: var(--text); }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin: 12px 0; }
+    button { border: 1px solid var(--line); background: var(--btn); color: var(--text); border-radius: 8px; padding: 9px 14px; cursor: pointer; font: inherit; }
+    button.primary { background: var(--primary); border-color: var(--primary); color: white; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .repo { border-top: 1px solid var(--line); padding: 12px 0; }
+    pre { font-family: Consolas, monospace; font-size: 13px; white-space: pre-wrap; word-break: break-all; }
+    .error { color: #d14343; }
+    .ok { color: #1f8a4c; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>已登记的源</h1>
+    <span>
+      <a href="./">管理</a>
+      <button id="theme" type="button">切换亮色</button>
+    </span>
+  </header>
+  <main>
+    <section class="card">
+      <p>这个页面不用登录。把脚本复制到要装软件的 Linux 电脑上执行，会写入软件源并装上公钥。</p>
+      <p id="pageUrl"></p>
+      <button class="primary" id="copyAll" type="button" disabled>复制全部一键脚本</button>
+      <div id="list"></div>
+    </section>
+    <p id="message"></p>
+  </main>
+  <script>
+    const messageEl = document.querySelector('#message')
+    const themeBtn = document.querySelector('#theme')
+    const savedTheme = localStorage.getItem('theme') || 'dark'
+    document.documentElement.dataset.theme = savedTheme
+    themeBtn.textContent = savedTheme === 'dark' ? '切换亮色' : '切换暗色'
+    themeBtn.onclick = () => {
+      const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'
+      document.documentElement.dataset.theme = next
+      localStorage.setItem('theme', next)
+      themeBtn.textContent = next === 'dark' ? '切换亮色' : '切换暗色'
+    }
+    document.querySelector('#pageUrl').textContent = location.href
+    const copies = []
+    function remember(text) { copies.push(text); return copies.length - 1 }
+    function say(text, bad) {
+      messageEl.textContent = text || ''
+      messageEl.className = bad ? 'error' : 'ok'
+    }
+    async function copyText(id) {
+      const text = copies[id]
+      try { await navigator.clipboard.writeText(text) }
+      catch {
+        const area = document.createElement('textarea')
+        area.value = text
+        document.body.appendChild(area)
+        area.select()
+        document.execCommand('copy')
+        area.remove()
+      }
+      say('已复制。到要装软件的电脑上粘贴运行。')
+    }
+    function escapeHtml(s) {
+      return String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]))
+    }
+    function shellQuote(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'" }
+    function fileName(id) {
+      const clean = String(id || 'source').replace(/[^A-Za-z0-9._-]/g, '')
+      return 'airgap-' + (clean || 'source')
+    }
+    function hostOf(url) {
+      try { return new URL(url).hostname } catch { return '' }
+    }
+    function aptLine(src) {
+      const comps = (src.components || []).join(' ')
+      return 'deb [signed-by=/etc/apt/keyrings/airgap-mirror.gpg] ' + src.publicUrl + ' ' + src.suite + ' ' + comps
+    }
+    function keyBlock(armored) {
+      return "cat > \"$tmp/apt.asc\" <<'AIRGAP_APT_KEY'\n" + armored.trim() + "\nAIRGAP_APT_KEY\n" +
+        "gpg --dearmor -o \"$tmp/apt.gpg\" \"$tmp/apt.asc\"\n" +
+        "sudo mkdir -p /etc/apt/keyrings /etc/apt/sources.list.d\n" +
+        "sudo install -m 0644 \"$tmp/apt.gpg\" /etc/apt/keyrings/airgap-mirror.gpg\n"
+    }
+    function aptScript(src, armored) {
+      return "#!/bin/sh\nset -eu\ntmp=$(mktemp -d)\ntrap 'rm -rf \"$tmp\"' EXIT\n" +
+        keyBlock(armored) +
+        "sudo tee /etc/apt/sources.list.d/" + fileName(src.id) + ".list >/dev/null <<'EOF'\n" +
+        aptLine(src) + "\nEOF\nsudo apt-get update\n"
+    }
+    function pypiScript(sources) {
+      const lines = ['[global]']
+      const hosts = []
+      sources.forEach((src, i) => {
+        const index = String(src.publicUrl || '').endsWith('/simple') ? src.publicUrl : src.publicUrl + '/simple'
+        lines.push((i === 0 ? 'index-url = ' : 'extra-index-url = ') + index)
+        const host = hostOf(src.publicUrl)
+        if (host && hosts.indexOf(host) < 0) hosts.push(host)
+      })
+      hosts.forEach((host, i) => lines.push((i === 0 ? 'trusted-host = ' : '               ') + host))
+      return "#!/bin/sh\nset -eu\nmkdir -p \"$HOME/.config/pip\"\ncat > \"$HOME/.config/pip/pip.conf\" <<'EOF'\n" +
+        lines.join('\n') + "\nEOF\n"
+    }
+    function mavenScript(sources) {
+      const mirrors = sources.map((src, i) =>
+        '    <mirror>\n      <id>airgap-' + (i + 1) + '</id>\n      <url>' + src.publicUrl.replace(/[<>&]/g, '') + '</url>\n      <mirrorOf>*</mirrorOf>\n    </mirror>'
+      ).join('\n')
+      return "#!/bin/sh\nset -eu\nmkdir -p \"$HOME/.m2\"\ncat > \"$HOME/.m2/settings.xml\" <<'EOF'\n<settings>\n  <mirrors>\n" +
+        mirrors + "\n  </mirrors>\n</settings>\nEOF\n"
+    }
+    function allScript(rows, armored) {
+      const apt = rows.filter(src => src.enabled && src.type === 'apt' && src.suite && src.components && src.components.length && src.publicUrl)
+      const pypi = rows.filter(src => src.enabled && src.type === 'pypi' && src.publicUrl)
+      const maven = rows.filter(src => src.enabled && src.type === 'maven' && src.publicUrl)
+      let script = "#!/bin/sh\nset -eu\ntmp=$(mktemp -d)\ntrap 'rm -rf \"$tmp\"' EXIT\n"
+      if (apt.length) {
+        script += keyBlock(armored)
+        apt.forEach(src => {
+          script += "sudo tee /etc/apt/sources.list.d/" + fileName(src.id) + ".list >/dev/null <<'EOF'\n" + aptLine(src) + "\nEOF\n"
+        })
+      }
+      if (pypi.length) script += pypiScript(pypi).replace(/^#!\/bin\/sh\nset -eu\n/, '')
+      if (maven.length) script += mavenScript(maven).replace(/^#!\/bin\/sh\nset -eu\n/, '')
+      if (apt.length) script += "sudo apt-get update\n"
+      return script
+    }
+    function usable(src) {
+      if (!src.enabled || !src.publicUrl) return false
+      if (src.type === 'apt') return !!(src.suite && src.components && src.components.length)
+      return src.type === 'pypi' || src.type === 'maven'
+    }
+    async function load() {
+      const list = document.querySelector('#list')
+      const copyAll = document.querySelector('#copyAll')
+      try {
+        const [rows, keyResp] = await Promise.all([
+          fetch('api/v1/public/sources').then(async resp => {
+            const data = await resp.json()
+            if (!resp.ok) throw new Error(data.error || '读不到源列表')
+            return data
+          }),
+          fetch('api/v1/public/apt-key.asc').then(async resp => {
+            const text = await resp.text()
+            if (!resp.ok) return ''
+            return text
+          })
+        ])
+        const sources = rows || []
+        if (!sources.length) {
+          list.innerHTML = '<p>还没有登记任何源。</p>'
+          return
+        }
+        const hasApt = sources.some(src => src.type === 'apt' && src.enabled)
+        if (hasApt && !keyResp.includes('BEGIN PGP PUBLIC KEY BLOCK')) {
+          say('服务器上还没有 APT 公钥，脚本没法装钥匙。', true)
+        }
+        const everything = allScript(sources, keyResp)
+        const allId = remember(everything)
+        const keyReady = keyResp.includes('BEGIN PGP PUBLIC KEY BLOCK')
+        copyAll.disabled = !sources.some(usable) || (hasApt && !keyReady)
+        copyAll.onclick = () => copyText(allId)
+        list.innerHTML = sources.map(src => {
+          let preview = src.publicUrl || ''
+          let script = ''
+          if (src.type === 'apt' && src.suite) preview = aptLine(src)
+          if (usable(src) && src.type === 'apt' && keyResp.includes('BEGIN PGP PUBLIC KEY BLOCK')) script = aptScript(src, keyResp)
+          else if (usable(src) && src.type === 'pypi') script = pypiScript([src])
+          else if (usable(src) && src.type === 'maven') script = mavenScript([src])
+          const button = script
+            ? '<button type="button" class="primary" data-copy="' + remember(script) + '">复制一键脚本</button>'
+            : '<p>这条源还不能生成脚本。</p>'
+          return '<div class="repo"><strong>' + escapeHtml(src.name) + '</strong> · ' + escapeHtml(src.type) +
+            (src.enabled ? '' : ' · 已停用') +
+            '<pre>' + escapeHtml(preview) + '</pre>' + button + '</div>'
+        }).join('')
+        list.querySelectorAll('[data-copy]').forEach(btn => btn.onclick = () => copyText(Number(btn.dataset.copy)))
+      } catch (e) { say(e.message, true) }
+    }
+    load()
+  </script>
+</body>
+</html>
