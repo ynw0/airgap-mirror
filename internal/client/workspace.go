@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	_ "modernc.org/sqlite"
 
@@ -35,9 +37,10 @@ type Workspace struct {
 }
 
 type AnalyzeOptions struct {
-	MaxBatchBytes   int64 `json:"maxBatchBytes"`
-	TargetPackBytes int64 `json:"targetPackBytes"`
-	PageSize        int   `json:"pageSize"`
+	MaxBatchBytes   int64  `json:"maxBatchBytes"`
+	TargetPackBytes int64  `json:"targetPackBytes"`
+	PageSize        int    `json:"pageSize"`
+	UpstreamURL     string `json:"upstreamUrl"`
 }
 
 type SyncPlan struct {
@@ -125,7 +128,7 @@ func (w *Workspace) ListCapsules(ctx context.Context) ([]domain.StateCapsule, er
 	return w.Store.ListCapsules(ctx)
 }
 
-func (w *Workspace) ProbeSource(ctx context.Context, capsuleID, sourceID string) (domain.UpstreamState, error) {
+func (w *Workspace) ProbeSource(ctx context.Context, capsuleID, sourceID, upstreamURL string) (domain.UpstreamState, error) {
 	cap, err := w.LoadCapsule(ctx, capsuleID)
 	if err != nil {
 		return domain.UpstreamState{}, err
@@ -137,11 +140,29 @@ func (w *Workspace) ProbeSource(ctx context.Context, capsuleID, sourceID string)
 	if !source.Enabled {
 		return domain.UpstreamState{}, fmt.Errorf("源 %s 已停用: %w", sourceID, domain.ErrInvalid)
 	}
+	source, err = applyUpstream(source, upstreamURL)
+	if err != nil {
+		return domain.UpstreamState{}, err
+	}
 	adapter, err := w.Registry.Get(source.Type, source.Provider)
 	if err != nil {
 		return domain.UpstreamState{}, err
 	}
 	return adapter.Probe(ctx, source)
+}
+
+// applyUpstream 只改这一次探测或分析用的地址，不写回内网登记。
+func applyUpstream(source domain.Source, raw string) (domain.Source, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return source, nil
+	}
+	u, err := url.ParseRequestURI(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return source, fmt.Errorf("上游地址必须是绝对 HTTP(S) 地址: %w", domain.ErrInvalid)
+	}
+	source.UpstreamURL = strings.TrimRight(raw, "/")
+	return source, nil
 }
 
 func normalizeAnalyzeOptions(opts AnalyzeOptions) AnalyzeOptions {
@@ -164,6 +185,10 @@ func (w *Workspace) AnalyzeSource(ctx context.Context, capsuleID, sourceID strin
 		return out, err
 	}
 	source, state, catalogPath, err := cap.Source(sourceID)
+	if err != nil {
+		return out, err
+	}
+	source, err = applyUpstream(source, opts.UpstreamURL)
 	if err != nil {
 		return out, err
 	}
@@ -228,6 +253,29 @@ func (w *Workspace) AnalyzeSource(ctx context.Context, capsuleID, sourceID strin
 	out.Plan = plan
 	out.Batches, err = w.Store.ListBatches(ctx, epoch.ID)
 	return out, err
+}
+
+// CancelLocalEpoch 取消还没开始下载的本机规划，便于重新分析。
+func (w *Workspace) CancelLocalEpoch(ctx context.Context, epochID string) error {
+	epoch, err := w.Store.GetEpoch(ctx, epochID)
+	if err != nil {
+		return err
+	}
+	if epoch.Status != domain.EpochPlanned {
+		return fmt.Errorf("只能取消尚未下载的规划: %w", domain.ErrConflict)
+	}
+	batches, err := w.Store.ListBatches(ctx, epochID)
+	if err != nil {
+		return err
+	}
+	for _, batch := range batches {
+		if batch.Status != domain.BatchPlanned {
+			return fmt.Errorf("已有批次开始下载，不能取消: %w", domain.ErrConflict)
+		}
+	}
+	epoch.Status = domain.EpochCancelled
+	epoch.ErrorText = "已取消"
+	return w.Store.UpdateEpoch(ctx, epoch)
 }
 
 func (w *Workspace) ResumeEpoch(ctx context.Context, epochID string) (domain.Epoch, []domain.Batch, error) {
