@@ -51,7 +51,7 @@
     <section class="card" id="loginCard">
       <h2>登录</h2>
       <p>账号默认是 admin。密码在服务器文件 /etc/airgap-mirror/agent.env 里：有 AIRGAP_MIRROR_PASSWORD 就用它，没有就用 AIRGAP_MIRROR_TOKEN 那一行。</p>
-      <p><a href="/mirror-list">不登录查看已登记的源，并复制一键配置脚本。</a></p>
+      <p><a href="/mirror-list">不登录查看已登记的源，并下载配置脚本。</a></p>
       <div class="row">
         <label>账号<input id="user" value="admin"></label>
         <label>密码<input id="pass" type="password"></label>
@@ -61,7 +61,7 @@
     <section id="app" hidden>
       <section class="card">
         <h2>已登记的源</h2>
-        <p>系统已经记住的源。点「复制配置」，把命令贴到要装软件的电脑上。</p>
+        <p>系统已经记住的源。下载配置脚本后在要装软件的电脑上运行。清点在后台进行，完成后会通知。</p>
         <div id="sources"></div>
       </section>
       <section class="card">
@@ -77,6 +77,7 @@
     </section>
     <p id="message"></p>
   </main>
+  <script src="setup.js"></script>
   <script>
     const messageEl = document.querySelector('#message')
     const themeBtn = document.querySelector('#theme')
@@ -168,9 +169,50 @@
       }
       say('已复制')
     }
+    let registered = []
+    let aptKey = ''
+    function setupSource(src) {
+      const cfg = src.config || {}
+      return { id: src.id, name: src.name, type: src.type, enabled: src.enabled, publicUrl: src.publicUrl, suite: cfg.suite || '', components: cfg.components || [] }
+    }
+    function loadWatched() {
+      try { return new Map(JSON.parse(sessionStorage.getItem('inv') || '[]')) } catch { return new Map() }
+    }
+    function saveWatched(map) { sessionStorage.setItem('inv', JSON.stringify(Array.from(map.entries()))) }
+    async function startInventory(id) {
+      const src = registered.find(item => item.id === id)
+      const name = src ? src.name : id
+      try {
+        const job = await api('POST', 'api/v1/sources/' + id + '/inventory')
+        const watched = loadWatched()
+        watched.set(job.id, name)
+        saveWatched(watched)
+        say(name + ' 已在后台清点，完成后会通知。大仓库会花很长时间。')
+        if (window.Notification && Notification.permission === 'default') Notification.requestPermission()
+      } catch (e) { say(e.message, true) }
+    }
+    setInterval(async () => {
+      const watched = loadWatched()
+      if (!token || !watched.size) return
+      for (const [id, name] of Array.from(watched)) {
+        try {
+          const job = await api('GET', 'api/v1/maintenance/' + id)
+          if (job.status !== 'COMPLETED' && job.status !== 'FAILED' && job.status !== 'CANCELLED') continue
+          watched.delete(id)
+          const text = job.status === 'COMPLETED'
+            ? name + ' 清点完成，' + (job.scannedObjects || 0) + ' 个文件'
+            : name + (job.status === 'FAILED' ? ' 清点失败' : ' 清点已取消') + (job.errorText ? '：' + job.errorText : '')
+          say(text, job.status === 'FAILED')
+          if (window.Notification && Notification.permission === 'granted') new Notification('清点', { body: text })
+        } catch (e) { /* 下一轮再查 */ }
+      }
+      saveWatched(watched)
+    }, 4000)
     async function loadSources() {
       try {
         const rows = await api('GET', 'api/v1/sources') || []
+        registered = rows.map(setupSource)
+        aptKey = await fetch('api/v1/public/apt-key.asc').then(resp => resp.ok ? resp.text() : '').catch(() => '')
         const host = document.querySelector('#sources')
         knownKeys = new Set(rows.map(src => sourceKey(src.rootPath, (src.config || {}).suite)))
         if (!rows.length) { host.innerHTML = '<p>还没有登记。扫描下面的目录，再点「登记」。</p>'; return }
@@ -185,10 +227,13 @@
           } else if (src.type === 'maven') {
             command = src.publicUrl
           }
-          const id = remember(command)
-          return '<div class="repo"><strong>' + escapeHtml(src.name) + '</strong><div class="path">' + escapeHtml(src.rootPath || '') + '</div><pre>' + escapeHtml(command) + '</pre><button type="button" data-copy="' + id + '">复制配置</button> <button type="button" data-del="' + escapeHtml(src.id) + '">删除登记</button></div>'
+          return '<div class="repo"><strong>' + escapeHtml(src.name) + '</strong><div class="path">' + escapeHtml(src.rootPath || '') + '</div><pre>' + escapeHtml(command) + '</pre><button type="button" data-script="' + escapeHtml(src.id) + '">下载配置脚本</button> <button type="button" data-inv="' + escapeHtml(src.id) + '">后台清点</button> <button type="button" data-del="' + escapeHtml(src.id) + '">删除登记</button></div>'
         }).join('')
-        host.querySelectorAll('[data-copy]').forEach(btn => btn.onclick = () => copyText(Number(btn.dataset.copy)))
+        host.querySelectorAll('[data-script]').forEach(btn => btn.onclick = () => {
+          if (!window.AirgapSetup) { say('配置脚本组件没加载出来。', true); return }
+          window.AirgapSetup.open({ sources: registered, key: aptKey, focus: registered.find(src => src.id === btn.dataset.script) })
+        })
+        host.querySelectorAll('[data-inv]').forEach(btn => btn.onclick = () => startInventory(btn.dataset.inv))
         host.querySelectorAll('[data-del]').forEach(btn => btn.onclick = () => removeSource(btn.dataset.del))
       } catch (e) { say(e.message, true) }
     }

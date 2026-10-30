@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { app, onEvent } from '../backend'
 import { errorText, formatBytes, formatCount, formatCursorKind, formatDate, formatStatus, shortID } from '../format'
 import type { Batch, BatchDownloadProgress, Epoch, EpochView, StateCapsule, SyncPlan, UpstreamState } from '../types'
+import { familiesFor, loadUpstreams, saveUpstreams, builtinUpstreams, type UpstreamPreset } from '../upstreams'
 
 type Props = { capsules: StateCapsule[]; onCapsules: (items: StateCapsule[]) => void }
 
@@ -13,6 +14,7 @@ export function InternetSyncPage({ capsules, onCapsules }: Props) {
   const capsule = useMemo(() => capsules.find(x => x.id === capsuleID) ?? null, [capsules, capsuleID])
   const [sourceID, setSourceID] = useState('')
   const [upstream, setUpstream] = useState('')
+  const [presets, setPresets] = useState<UpstreamPreset[]>(() => loadUpstreams())
   const [probe, setProbe] = useState<UpstreamState | null>(null)
   const [plan, setPlan] = useState<SyncPlan | null>(null)
   const [epochView, setEpochView] = useState<EpochView | null>(null)
@@ -105,6 +107,34 @@ export function InternetSyncPage({ capsules, onCapsules }: Props) {
     finally { setRunning(prev => { const n = new Set(prev); n.delete(batch.id); return n }); await refreshBatchProgress(batch.id) }
   }
   async function pause(batchID: string) { try { await app().PauseDownload(batchID) } catch (e) { setMessage(errorText(e)) } }
+  function rememberPresets(next: UpstreamPreset[]) { setPresets(next); saveUpstreams(next) }
+  function addPreset() {
+    const url = upstream.trim().replace(/\/$/, '')
+    if (!/^https?:\/\//i.test(url)) { setMessage('上游地址要以 http:// 或 https:// 开头'); return }
+    if (presets.some(item => item.url === url)) { setMessage('这个地址已经在列表里'); return }
+    const family = families[0] ?? 'debian'
+    let name = url
+    try { name = new URL(url).host } catch { /* 地址不完整时用原文当名称 */ }
+    rememberPresets([...presets, { id: crypto.randomUUID(), name, url, family }])
+    setUpstream(url)
+    setMessage('已添加上游')
+  }
+  function removePreset() {
+    const url = upstream.trim().replace(/\/$/, '')
+    const next = presets.filter(item => item.url !== url)
+    if (next.length === presets.length) { setMessage('列表里没有这个地址'); return }
+    rememberPresets(next)
+    setUpstream(next.find(item => families.includes(item.family))?.url ?? '')
+    setMessage('已删除上游')
+  }
+  function restorePresets() {
+    rememberPresets(builtinUpstreams.map(item => ({ ...item })))
+    setMessage('已恢复内置镜像')
+  }
+
+  const selectedSource = capsule?.sources.find(item => item.source.id === sourceID)?.source
+  const families = familiesFor(selectedSource)
+  const visiblePresets = presets.filter(item => families.includes(item.family))
 
   const batches = epochView?.batches ?? plan?.batches ?? []
   return <section className="page-stack">
@@ -113,7 +143,9 @@ export function InternetSyncPage({ capsules, onCapsules }: Props) {
     <div className="card form-grid sync-selector">
       <label>状态胶囊<select value={capsuleID} onChange={e => setCapsuleID(e.target.value)}><option value="">请选择</option>{capsules.map(c => <option key={c.id} value={c.id}>{shortID(c.id)} · {formatDate(c.exportedAt)}</option>)}</select></label>
       <label>源<select value={sourceID} onChange={e => { setSourceID(e.target.value); setProbe(null); setPlan(null); setEpochView(null) }}><option value="">请选择</option>{capsule?.sources.map(s => <option key={s.source.id} value={s.source.id}>{s.source.name}</option>)}</select></label>
-      <label>上游地址<input value={upstream} onChange={e => setUpstream(e.target.value)} placeholder="https://deb.debian.org/debian" /></label>
+      <label>上游地址<select value={visiblePresets.some(item => item.url === upstream) ? upstream : ''} onChange={e => { if (e.target.value) setUpstream(e.target.value) }}><option value="">自己填写</option>{visiblePresets.map(item => <option key={item.id} value={item.url}>{item.name}</option>)}</select></label>
+      <label>地址<input value={upstream} onChange={e => setUpstream(e.target.value)} placeholder="https://mirrors.tuna.tsinghua.edu.cn/debian" /></label>
+      <div className="button-row align-end"><button type="button" onClick={addPreset}>添加</button><button type="button" onClick={removePreset}>删除</button><button type="button" onClick={restorePresets}>恢复内置</button></div>
       <label>每批上限 (TiB)<input type="number" min="0.1" step="0.1" value={batchTiB} onChange={e => setBatchTiB(Number(e.target.value))} /></label>
       <label>每包目标 (GiB)<input type="number" min="1" step="1" value={packGiB} onChange={e => setPackGiB(Number(e.target.value))} /></label>
       <div className="button-row align-end"><button disabled={!sourceID || busy} onClick={probeSource}>探测上游</button><button className="primary" disabled={!sourceID || busy} onClick={analyze}>分析并规划</button></div>

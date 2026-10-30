@@ -47,6 +47,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /sources", a.legacySourcesRedirect)
 	mux.HandleFunc("GET /api/v1/public/sources", a.publicSources)
 	mux.HandleFunc("GET /api/v1/public/apt-key.asc", a.publicAptKey)
+	mux.HandleFunc("GET /setup.js", a.setupScript)
 	mux.HandleFunc("POST /api/v1/login", a.login)
 	mux.HandleFunc("GET /api/v1/health", a.health)
 	// npm metadata is a repository data-plane endpoint; package clients do not use the Agent bearer token.

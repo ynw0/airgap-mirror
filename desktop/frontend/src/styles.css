@@ -74,6 +74,7 @@ label.checkbox input { width: auto; }
 .inline-label input { width: 62px; }
 .export-row { display: grid; grid-template-columns: minmax(260px, .9fr) minmax(420px, 1.2fr); align-items: center; gap: 25px; }
 .notice { border: 1px solid #33435b; background: #142033; border-radius: 9px; padding: 11px 14px; color: #aec8ef; white-space: pre-wrap; overflow-wrap: anywhere; }
+.content > .notice { margin-bottom: 14px; }
 
 .metrics-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .metric { border: 1px solid #252f3e; border-radius: 11px; background: #101720; padding: 14px 15px; min-width: 0; }

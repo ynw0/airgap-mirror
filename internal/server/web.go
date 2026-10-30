@@ -14,6 +14,16 @@ var indexHTML []byte
 //go:embed web/sources.html
 var sourcesHTML []byte
 
+//go:embed web/setup.js
+var setupJS []byte
+
+func (a *API) setupScript(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(setupJS)
+}
+
 func (a *API) ui(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

@@ -5,8 +5,40 @@ import { InternetSyncPage } from './pages/InternetSyncPage'
 import { ServerUpdatePage } from './pages/ServerUpdatePage'
 import { SourceStatePage } from './pages/SourceStatePage'
 import type { AgentOverview, Bootstrap, StateCapsule } from './types'
+import { loadWatched, saveWatched } from './inventoryWatch'
 
 type Tab = 'sources' | 'sync' | 'server'
+
+function InventoryNotice({ connected }: { connected: boolean }) {
+  const [note, setNote] = useState('')
+  useEffect(() => {
+    if (!connected) return
+    let stopped = false
+    async function tick() {
+      const jobs = loadWatched()
+      const pending = jobs.filter(job => job.status !== 'COMPLETED' && job.status !== 'FAILED' && job.status !== 'CANCELLED')
+      if (!pending.length) return
+      for (const job of pending) {
+        try {
+          const fresh = await app().GetMaintenance(job.id)
+          job.status = fresh.status
+          if (fresh.status !== 'COMPLETED' && fresh.status !== 'FAILED' && fresh.status !== 'CANCELLED') continue
+          const text = fresh.status === 'COMPLETED'
+            ? `${job.name} 清点完成，${fresh.scannedObjects} 个文件`
+            : `${job.name} 清点${fresh.status === 'FAILED' ? '失败' : '已取消'}${fresh.errorText ? '：' + fresh.errorText : ''}`
+          if (!stopped) setNote(text)
+          if (typeof Notification !== 'undefined' && Notification.permission === 'granted') new Notification('清点', { body: text })
+        } catch { /* 任务查询失败时下一轮再试 */ }
+      }
+      saveWatched(jobs)
+    }
+    void tick()
+    const timer = window.setInterval(() => { void tick() }, 4000)
+    return () => { stopped = true; window.clearInterval(timer) }
+  }, [connected])
+  if (!note) return null
+  return <div className="notice">{note}</div>
+}
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('sources')
@@ -41,6 +73,7 @@ export default function App() {
       </div>
     </aside>
     <main className="content">
+      <InventoryNotice connected={!!overview?.connected} />
       {tab === 'sources' && <SourceStatePage overview={overview} onOverview={setOverview} onCapsuleChanged={reloadCapsules} />}
       {tab === 'sync' && <InternetSyncPage capsules={capsules} onCapsules={setCapsules} />}
       {tab === 'server' && <ServerUpdatePage overview={overview} />}
