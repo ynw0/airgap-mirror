@@ -189,9 +189,12 @@ func (r *MaintenanceRunner) runInventory(ctx context.Context, job domain.Mainten
 		r.finishFailure(job.ID, err)
 		return
 	}
-	if err = r.persist(func(pctx context.Context) error {
-		return r.Jobs.ReplaceCatalogFromFile(pctx, source.ID, sink.Path(), actual, r.now())
-	}); err != nil {
+	// 大源（例如几百万条的 PyPI）把重建清单写回主库可能远超 30 秒。这里跟任务同寿命，只有取消或停服务才中断。
+	if err = r.Jobs.ReplaceCatalogFromFile(ctx, source.ID, sink.Path(), actual, r.now()); err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+			r.finishCancelled(job.ID)
+			return
+		}
 		r.finishFailure(job.ID, err)
 		return
 	}
@@ -212,6 +215,7 @@ func (r *MaintenanceRunner) transition(id string, status domain.MaintenanceStatu
 	})
 }
 
+// persist 只给进度、状态这类小写入用。清单整表替换不要走这里。
 func (r *MaintenanceRunner) persist(fn func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
