@@ -1,64 +1,68 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>软件源</title>
+  <title>管理</title>
   <style>
-    :root, [data-theme="dark"] {
-      color-scheme: dark;
-      --bg: #0c1017; --card: #121922; --line: #243041; --text: #e8edf5; --muted: #8d9aab;
-      --field: #0f151e; --btn: #161e29; --primary: #2c64d8;
-    }
-    [data-theme="light"] {
+    :root, [data-theme="light"] {
       color-scheme: light;
-      --bg: #f4f6f8; --card: #fff; --line: #d5dde6; --text: #1c2430; --muted: #5c6b7c;
-      --field: #fff; --btn: #eef2f6; --primary: #1d4ed8;
+      --bg: #f4f4f2; --text: #1c1917; --muted: #57534e; --line: #d6d3d1; --field: #fff; --btn: #1c1917; --btntext: #fff;
+    }
+    [data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #171614; --text: #f5f5f4; --muted: #a8a29e; --line: #44403c; --field: #171614; --btn: #f5f5f4; --btntext: #171614;
     }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif; background: var(--bg); color: var(--text); }
-    header, main { width: min(980px, calc(100% - 28px)); margin: 0 auto; }
-    header { display: flex; justify-content: space-between; align-items: center; padding: 22px 0 8px; }
-    header span { display: flex; gap: 12px; align-items: center; }
-    h1 { margin: 0; font-size: 26px; }
-    h2 { margin: 0 0 10px; font-size: 18px; }
-    p { color: var(--muted); line-height: 1.55; }
-    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin: 12px 0; }
-    label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; margin: 8px 0; }
-    input { border: 1px solid var(--line); background: var(--field); color: var(--text); border-radius: 8px; padding: 10px; font: inherit; }
-    a { color: var(--text); }
-    button { border: 1px solid var(--line); background: var(--btn); color: var(--text); border-radius: 8px; padding: 9px 14px; cursor: pointer; font: inherit; }
-    button.primary { background: var(--primary); border-color: var(--primary); color: white; }
-    button:disabled { opacity: .5; cursor: not-allowed; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif; }
+    header, main { width: min(880px, calc(100% - 40px)); margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: baseline; padding: 28px 0 4px; }
+    h1 { margin: 0; font-size: 22px; font-weight: 650; }
+    nav { display: flex; gap: 16px; align-items: center; }
+    a, button.link { color: var(--muted); background: none; border: 0; padding: 0; font: inherit; cursor: pointer; text-decoration: none; }
+    a:hover, button.link:hover { color: var(--text); }
+    h2 { margin: 28px 0 8px; font-size: 18px; }
+    p { color: var(--muted); margin: 0 0 8px; }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+    input { border: 1px solid var(--line); background: var(--field); color: var(--text); border-radius: 4px; padding: 8px; font: inherit; }
+    button { border: 1px solid var(--line); background: transparent; color: var(--text); border-radius: 4px; padding: 7px 12px; cursor: pointer; font: inherit; }
+    button.primary { border-color: var(--btn); background: var(--btn); color: var(--btntext); }
+    button:disabled { opacity: .45; cursor: not-allowed; }
     .row { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
     .row label { flex: 1; min-width: 180px; }
-    .repo { border-top: 1px solid var(--line); padding: 12px 0; }
-    .path, pre { font-family: Consolas, monospace; font-size: 13px; white-space: pre-wrap; word-break: break-all; }
-    .error { color: #d14343; }
-    .ok { color: #1f8a4c; }
-    #inventoryBanner { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); width: min(720px, calc(100% - 24px)); z-index: 40; background: #1d4ed8; color: white; border-radius: 14px; padding: 16px 18px; box-shadow: 0 12px 40px rgba(0,0,0,.35); }
-    #inventoryBanner strong { display: block; font-size: 22px; margin-bottom: 6px; }
-    #inventoryBanner span { display: block; font-size: 16px; line-height: 1.5; }
-    #inventoryBanner.done { background: #146c43; }
-    #inventoryBanner.error { background: #9f2d2d; }
+    .repo { padding: 14px 0; border-top: 1px solid var(--line); }
+    .repo-head { display: flex; justify-content: space-between; gap: 16px; align-items: baseline; }
+    .sum { text-align: right; }
+    .sum.pending { color: var(--muted); }
+    .path, pre { font-family: Consolas, "Cascadia Mono", monospace; font-size: 13px; color: var(--muted); white-space: pre-wrap; word-break: break-all; }
+    .ver { display: grid; grid-template-columns: 168px 1fr auto; gap: 8px 16px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+    .ver strong { font-weight: 600; }
+    .pockets { color: var(--muted); }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 10px; }
+    .error { color: #b91c1c; }
+    .ok { color: #3f6212; }
+    #inventoryBanner { position: sticky; top: 0; z-index: 5; background: var(--btn); color: var(--btntext); padding: 12px 16px; }
+    #inventoryBanner strong { display: block; font-size: 16px; }
+    #inventoryBanner.done { background: #3f6212; color: #fff; }
+    #inventoryBanner.error { background: #9f2d2d; color: #fff; }
     #inventoryBanner[hidden] { display: none; }
     details { margin-top: 8px; }
+    #app[hidden], #loginCard[hidden] { display: none; }
   </style>
 </head>
 <body>
   <header>
-    <h1>软件源</h1>
-    <span>
+    <h1>管理</h1>
+    <nav>
       <a href="/mirror-list">软件源</a>
-      <button id="theme" type="button">切换亮色</button>
-    </span>
+      <button id="theme" class="link" type="button">暗色</button>
+    </nav>
   </header>
   <div id="inventoryBanner" hidden><strong></strong><span></span></div>
   <main>
-    <section class="card" id="loginCard">
+    <section id="loginCard">
       <h2>登录</h2>
-      <p>账号默认是 admin。密码在服务器文件 /etc/airgap-mirror/agent.env 里：有 AIRGAP_MIRROR_PASSWORD 就用它，没有就用 AIRGAP_MIRROR_TOKEN 那一行。</p>
-      <p><a href="/mirror-list">查看软件源，下载配置脚本。</a></p>
+      <p>账号 admin，密码在 /etc/airgap-mirror/agent.env</p>
       <div class="row">
         <label>账号<input id="user" value="admin"></label>
         <label>密码<input id="pass" type="password"></label>
@@ -66,14 +70,13 @@
       </div>
     </section>
     <section id="app" hidden>
-      <section class="card">
-        <h2>已登记的源</h2>
-        <p>一个目录算一个软件源。Debian、Ubuntu 下面的 bookworm、bookworm-updates 这些版本写在这个源里面，不单独占一条。下载一次脚本就会把这些版本一起写好。统计文件在服务器后台进行，数完会通知你。几 TB 的目录会等很久，可以离开这个页面。</p>
+      <section>
+        <h2>已登记</h2>
         <div id="sources"></div>
       </section>
-      <section class="card">
-        <h2>扫描磁盘上已有的仓库</h2>
-        <p>先填写别的电脑访问这台服务器时用的网址，再扫描磁盘。点「登记」只是把目录记下来，不下载，也不删除里面的文件。Ubuntu 和 Debian 可以改用本机钥匙签名。Python、Maven、Conda、Gradle、Jenkins 都直接用磁盘上现成的文件。</p>
+      <section>
+        <h2>扫描磁盘</h2>
+        <p>把还没登记的目录加进来。登记不下载，也不删文件。</p>
         <div class="row">
           <label>网站地址<input id="site" value="http://mirror.costar.com"></label>
           <label>磁盘目录<input id="path" value="/mnt/disk1"></label>
@@ -88,14 +91,14 @@
   <script>
     const messageEl = document.querySelector('#message')
     const themeBtn = document.querySelector('#theme')
-    const savedTheme = localStorage.getItem('theme') || 'dark'
+    const savedTheme = localStorage.getItem('theme') || 'light'
     document.documentElement.dataset.theme = savedTheme
-    themeBtn.textContent = savedTheme === 'dark' ? '切换亮色' : '切换暗色'
+    themeBtn.textContent = savedTheme === 'dark' ? '亮色' : '暗色'
     themeBtn.onclick = () => {
       const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'
       document.documentElement.dataset.theme = next
       localStorage.setItem('theme', next)
-      themeBtn.textContent = next === 'dark' ? '切换亮色' : '切换暗色'
+      themeBtn.textContent = next === 'dark' ? '亮色' : '暗色'
     }
     let token = sessionStorage.getItem('token') || ''
     let lastScan = null
@@ -177,10 +180,60 @@
       say('已复制')
     }
     let registered = []
+    let groups = []
+    let sourceStates = new Map()
     let aptKey = ''
     function setupSource(src) {
       const cfg = src.config || {}
-      return { id: src.id, name: src.name, type: src.type, enabled: src.enabled, publicUrl: src.publicUrl, suite: cfg.suite || '', components: cfg.components || [], channels: cfg.channels || [], entry: cfg.entry || '' }
+      const state = sourceStates.get(src.id)
+      const counted = !!(state && state.catalogVersion > 0)
+      return {
+        id: src.id, name: src.name, type: src.type, enabled: src.enabled, publicUrl: src.publicUrl, rootPath: src.rootPath || '',
+        suite: cfg.suite || '', components: cfg.components || [], channels: cfg.channels || [], entry: cfg.entry || '',
+        counted, objects: counted ? (state.liveObjects || 0) : 0, bytes: counted ? (state.liveBytes || 0) : 0, countedAt: counted ? state.updatedAt : ''
+      }
+    }
+    function formatCount(n) { return String(n || 0).replace(/\B(?=(\d{3})+(?!\d))/g, ',') }
+    function formatWhen(value) {
+      const d = new Date(value || '')
+      if (!value || Number.isNaN(d.getTime())) return ''
+      const p = n => String(n).padStart(2, '0')
+      return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes())
+    }
+    function jobsBySource() {
+      const map = new Map()
+      for (const info of loadWatched().values()) if (info.sourceId) map.set(info.sourceId, info)
+      return map
+    }
+    function rowsOf(group, code) {
+      if (!code) return group
+      return group.filter(src => (window.AirgapSetup ? AirgapSetup.baseSuite(src.suite) : src.suite) === code)
+    }
+    function countLine(rows) {
+      const jobs = jobsBySource()
+      const active = rows.map(src => jobs.get(src.id)).find(info => info && (info.status === 'RUNNING' || info.status === 'QUEUED'))
+      if (active) {
+        const row = rows.find(src => jobs.get(src.id) === active)
+        let text = active.status === 'QUEUED'
+          ? '排队 ' + ((row && row.suite) || '')
+          : '正在统计 ' + ((row && row.suite) || '') + '，已经 ' + formatCount(active.objects) + ' 个文件，' + formatSize(active.bytes)
+        const settled = rows.filter(src => src.counted)
+        if (settled.length) {
+          const objects = settled.reduce((n, src) => n + src.objects, 0)
+          const bytes = settled.reduce((n, src) => n + src.bytes, 0)
+          text += '。上次已统计 ' + formatCount(objects) + ' 个文件，' + formatSize(bytes)
+        }
+        return text
+      }
+      const counted = rows.filter(src => src.counted)
+      if (!counted.length) return '还没统计'
+      const objects = counted.reduce((n, src) => n + src.objects, 0)
+      const bytes = counted.reduce((n, src) => n + src.bytes, 0)
+      const when = counted.map(src => src.countedAt).filter(Boolean).sort().at(-1)
+      let text = '已统计 ' + formatCount(objects) + ' 个文件，' + formatSize(bytes)
+      if (when) text += '，' + formatWhen(when)
+      if (counted.length < rows.length) text += '。还有 ' + (rows.length - counted.length) + ' 个版本没统计'
+      return text
     }
     let inventoryStarting = false
     function loadWatched() {
@@ -216,7 +269,7 @@
     }
     async function startGroupInventory(group) {
       if (inventoryStarting || Array.from(loadWatched().values()).some(info => info.status === 'QUEUED' || info.status === 'RUNNING')) {
-        showInventory('统计已经在进行', '请看页面上方的蓝条。不要重复点击，重复点击也不会更快。', '')
+        showInventory('统计已经在进行', '上面那一行正在走，不要重复点。', '')
         return
       }
       inventoryStarting = true
@@ -226,7 +279,7 @@
         const watched = loadWatched()
         for (const src of group) {
           const job = await api('POST', 'api/v1/sources/' + src.id + '/inventory')
-          watched.set(job.id, { name: src.name || repoTitle(src), status: job.status || 'QUEUED', objects: 0, bytes: 0 })
+          watched.set(job.id, { name: src.suite || src.name || repoTitle(src), sourceId: src.id, status: job.status || 'QUEUED', objects: 0, bytes: 0 })
         }
         saveWatched(watched)
         showInventory('统计已经开始', repoTitle(group[0]) + ' 的各个版本会一个一个统计。请看上方数字增加。', '')
@@ -261,6 +314,7 @@
       if (running.length || queued.length) {
         saveWatched(watched)
         paintInventoryButtons()
+        applyCountText()
         const finishedObjects = done.reduce((sum, info) => sum + (info.objects || 0), 0)
         const current = running[0]
         if (current) {
@@ -276,36 +330,59 @@
       }
       watched.clear()
       saveWatched(watched)
+      const total = done.reduce((sum, info) => sum + (info.objects || 0), 0)
+      const totalBytes = done.reduce((sum, info) => sum + (info.bytes || 0), 0)
+      try { await loadSources() } catch (e) { /* 清单数字下一次打开页面再取 */ }
       paintInventoryButtons()
       if (failed.length) {
         showInventory('统计失败', failed.map(info => info.name + (info.error ? '：' + info.error : '')).join('；'), 'error')
         return
       }
-      const total = done.reduce((sum, info) => sum + (info.objects || 0), 0)
-      showInventory('统计完成', '一共统计了 ' + total + ' 个文件。' + done.map(info => info.name + ' ' + info.objects + ' 个').join('；'), 'done')
-      if (window.Notification && Notification.permission === 'granted') new Notification('统计完成', { body: '一共 ' + total + ' 个文件' })
+      const detail = '已统计 ' + formatCount(total) + ' 个文件，' + formatSize(totalBytes) + '。' + done.map(info => info.name + ' ' + formatCount(info.objects) + ' 个').join('；')
+      showInventory('统计完成', detail, 'done')
+      if (window.Notification && Notification.permission === 'granted') new Notification('统计完成', { body: '已统计 ' + formatCount(total) + ' 个文件，' + formatSize(totalBytes) })
     }
     setInterval(() => { refreshInventory() }, 2000)
     if (token) refreshInventory()
+    function applyCountText() {
+      document.querySelectorAll('[data-sum]').forEach(el => {
+        const group = groups[Number(el.dataset.sum)]
+        if (!group) return
+        const text = countLine(group)
+        el.textContent = text
+        el.className = text === '还没统计' ? 'sum pending' : 'sum'
+      })
+      document.querySelectorAll('[data-ver]').forEach(el => {
+        const parts = el.dataset.ver.split(':')
+        const group = groups[Number(parts[0])]
+        if (group) el.textContent = countLine(rowsOf(group, parts.slice(1).join(':')))
+      })
+    }
     async function loadSources() {
       try {
-        const rows = await api('GET', 'api/v1/sources') || []
-        registered = rows.map(setupSource)
+        const [rows, states] = await Promise.all([
+          api('GET', 'api/v1/sources'),
+          api('GET', 'api/v1/source-states')
+        ])
+        sourceStates = new Map((states || []).map(state => [state.sourceId, state]))
+        registered = (rows || []).map(setupSource)
         aptKey = await fetch('api/v1/public/apt-key.asc').then(resp => resp.ok ? resp.text() : '').catch(() => '')
         const host = document.querySelector('#sources')
-        knownKeys = new Set(rows.map(src => sourceKey(src.rootPath, (src.config || {}).suite)))
-        if (!rows.length) { host.innerHTML = '<p>还没有登记。扫描下面的目录，再点「登记」。</p>'; return }
-        const groups = groupSources(registered)
+        knownKeys = new Set((rows || []).map(src => sourceKey(src.rootPath, (src.config || {}).suite)))
+        if (!registered.length) { groups = []; host.innerHTML = '<p>还没有登记。扫描下面的目录，再点登记。</p>'; return }
+        groups = groupSources(registered)
         host.innerHTML = groups.map((group, index) => {
           const first = group[0]
-          const suites = group.map(src => src.suite).filter(Boolean)
-          const groupedSuites = window.AirgapSetup ? AirgapSetup.groupVersions(suites) : []
-          const suiteText = groupedSuites.length
-            ? groupedSuites.map(item => item.label + '：' + item.suites.join('、')).join('；')
-            : (first.publicUrl || '')
-          return '<div class="repo"><strong>' + escapeHtml(repoTitle(first)) + '</strong>' + typeSuffix(group) +
-            '<div class="path">' + escapeHtml(first.rootPath || first.publicUrl || '') + '</div><p>' + escapeHtml(suiteText) + '</p>' +
-            '<button type="button" class="primary" data-script="' + index + '">下载配置脚本</button> <button type="button" data-inv="' + index + '">统计文件</button> <button type="button" data-del="' + index + '">删除这个软件源</button></div>'
+          const versions = window.AirgapSetup && first.type === 'apt' ? AirgapSetup.groupVersions(group.map(src => src.suite).filter(Boolean)) : []
+          const vers = versions.map(item => {
+            const names = rowsOf(group, item.code).map(src => src.suite).filter(Boolean)
+            return '<div class="ver"><strong>' + escapeHtml(item.label) + '</strong><span class="pockets">' + escapeHtml(names.join('、')) + '</span><span data-ver="' + index + ':' + escapeHtml(item.code) + '">' + escapeHtml(countLine(rowsOf(group, item.code))) + '</span></div>'
+          }).join('')
+          const summary = countLine(group)
+          return '<div class="repo"><div class="repo-head"><div><strong>' + escapeHtml(repoTitle(first)) + '</strong>' + typeSuffix(group) +
+            '<div class="path">' + escapeHtml(first.rootPath || first.publicUrl || '') + '</div></div><div class="' + (summary === '还没统计' ? 'sum pending' : 'sum') + '" data-sum="' + index + '">' + escapeHtml(summary) + '</div></div>' +
+            vers +
+            '<div class="actions"><button type="button" class="primary" data-script="' + index + '">下载配置脚本</button> <button type="button" data-inv="' + index + '">统计文件</button> <button type="button" data-del="' + index + '">删除</button></div></div>'
         }).join('')
         host.querySelectorAll('[data-script]').forEach(btn => btn.onclick = () => {
           if (!window.AirgapSetup) { say('配置脚本组件没加载出来。', true); return }
@@ -331,6 +408,8 @@
     function repoTitle(src) {
       try {
         const parts = new URL(src.publicUrl).pathname.split('/').filter(Boolean)
+        if (parts[parts.length - 1] === 'simple') parts.pop()
+        if (parts[parts.length - 1] === 'web') parts.pop()
         if (parts.length) return parts[parts.length - 1]
       } catch (e) { /* 地址不完整时用名称 */ }
       return String(src.name || '').split(' ')[0] || src.name
@@ -386,9 +465,9 @@
         if (kind === 'apt') {
           const lines = ready.map(item => aptLines(site, item)).join('\n')
           const id = remember(lines)
-          html += '<div class="repo"><strong>' + escapeHtml(title) + '</strong> · ' + ready.length + ' 个系统版本<div class="path">' + escapeHtml(path) + '</div><p>登记后出现在上面的列表。重新签名只改索引文件，软件包还是磁盘上原来的那些。</p><button type="button" class="primary" data-register="' + escapeHtml(path) + '"' + (pending === 0 ? ' disabled' : '') + '>' + registerLabel + '</button> <button type="button" data-resign="' + escapeHtml(path) + '">用本机钥匙重新签名</button> <button type="button" data-copy="' + id + '">复制软件源地址</button><details><summary>查看各个版本</summary><pre>' + escapeHtml(lines) + '</pre></details></div>'
+          html += '<div class="repo"><strong>' + escapeHtml(title) + '</strong> · ' + ready.length + ' 个版本<div class="path">' + escapeHtml(path) + '</div><div class="actions"><button type="button" class="primary" data-register="' + escapeHtml(path) + '"' + (pending === 0 ? ' disabled' : '') + '>' + registerLabel + '</button> <button type="button" data-resign="' + escapeHtml(path) + '">重新签名</button> <button type="button" data-copy="' + id + '">复制地址</button></div><details><summary>查看各个版本</summary><pre>' + escapeHtml(lines) + '</pre></details></div>'
         } else {
-          html += '<div class="repo"><strong>' + escapeHtml(title) + '</strong><div class="path">' + escapeHtml(path) + '</div><p>' + escapeHtml(items[0].detail || '') + ' 登记后不重新下载。</p><button type="button" class="primary" data-register="' + escapeHtml(path) + '"' + (pending === 0 ? ' disabled' : '') + '>' + registerLabel + '</button></div>'
+          html += '<div class="repo"><strong>' + escapeHtml(title) + '</strong><div class="path">' + escapeHtml(path) + '</div><div class="actions"><button type="button" class="primary" data-register="' + escapeHtml(path) + '"' + (pending === 0 ? ' disabled' : '') + '>' + registerLabel + '</button></div></div>'
         }
       }
       const blocked = (result.unsupported || []).map(item => escapeHtml(item.name) + '：' + escapeHtml(item.detail)).join('<br>')

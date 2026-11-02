@@ -78,6 +78,7 @@ type ServerStore interface {
 	GetSource(context.Context, string) (domain.Source, error)
 	ListSources(context.Context) ([]domain.Source, error)
 	GetState(context.Context, string) (domain.SourceState, error)
+	ListStates(context.Context) ([]domain.SourceState, error)
 	PutState(context.Context, domain.SourceState) error
 	CreateEpoch(context.Context, domain.Epoch) error
 	GetEpoch(context.Context, string) (domain.Epoch, error)

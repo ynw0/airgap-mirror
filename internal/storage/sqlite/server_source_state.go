@@ -82,13 +82,13 @@ func (s *ServerStore) ListSources(ctx context.Context) ([]domain.Source, error) 
 	return out, rows.Err()
 }
 
-func (s *ServerStore) GetState(ctx context.Context, id string) (domain.SourceState, error) {
+func scanState(row interface{ Scan(...any) error }) (domain.SourceState, error) {
 	var v domain.SourceState
 	var kind, value, updated string
 	var active sql.NullString
-	err := s.DB.QueryRowContext(ctx, `SELECT source_id,cursor_kind,cursor_value,catalog_version,live_bytes,live_objects,active_epoch_id,updated_at FROM source_states WHERE source_id=?`, id).Scan(&v.SourceID, &kind, &value, &v.CatalogVersion, &v.LiveBytes, &v.LiveObjects, &active, &updated)
+	err := row.Scan(&v.SourceID, &kind, &value, &v.CatalogVersion, &v.LiveBytes, &v.LiveObjects, &active, &updated)
 	if err != nil {
-		return v, mapNotFound(err)
+		return v, err
 	}
 	v.LiveCursor = domain.Cursor{Kind: kind, Value: value}
 	if active.Valid {
@@ -96,6 +96,32 @@ func (s *ServerStore) GetState(ctx context.Context, id string) (domain.SourceSta
 	}
 	v.UpdatedAt = parseTime(updated)
 	return v, nil
+}
+
+func (s *ServerStore) GetState(ctx context.Context, id string) (domain.SourceState, error) {
+	v, err := scanState(s.DB.QueryRowContext(ctx, `SELECT source_id,cursor_kind,cursor_value,catalog_version,live_bytes,live_objects,active_epoch_id,updated_at FROM source_states WHERE source_id=?`, id))
+	if err != nil {
+		return v, mapNotFound(err)
+	}
+	return v, nil
+}
+
+// ListStates 读出每个软件源上次写入清单后的文件数。
+func (s *ServerStore) ListStates(ctx context.Context) ([]domain.SourceState, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT source_id,cursor_kind,cursor_value,catalog_version,live_bytes,live_objects,active_epoch_id,updated_at FROM source_states ORDER BY source_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.SourceState, 0)
+	for rows.Next() {
+		v, scanErr := scanState(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
 }
 func (s *ServerStore) PutState(ctx context.Context, v domain.SourceState) error {
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO source_states(source_id,cursor_kind,cursor_value,catalog_version,live_bytes,live_objects,active_epoch_id,updated_at) VALUES(?,?,?,?,?,?,NULLIF(?,''),?) ON CONFLICT(source_id) DO UPDATE SET cursor_kind=excluded.cursor_kind,cursor_value=excluded.cursor_value,catalog_version=excluded.catalog_version,live_bytes=excluded.live_bytes,live_objects=excluded.live_objects,active_epoch_id=excluded.active_epoch_id,updated_at=excluded.updated_at`, v.SourceID, v.LiveCursor.Kind, v.LiveCursor.Value, v.CatalogVersion, v.LiveBytes, v.LiveObjects, v.ActiveEpochID, timeString(v.UpdatedAt))
