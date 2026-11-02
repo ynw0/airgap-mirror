@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
 import { app } from '../backend'
-import { MaintenancePanel } from '../components/MaintenancePanel'
 import { SourceEditor } from '../components/SourceEditor'
 import { errorText, formatBytes, formatCount, formatDate, formatStatus, shortID } from '../format'
 import { groupByRoot } from '../groups'
@@ -123,7 +122,7 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged }: Prop
 
   return <section className="page-stack">
     <div className="page-header">
-      <div><h2>服务器上的软件源</h2><p>别的电脑请填网站地址，例如 http://mirror.costar.com 。不要填 8787，那个端口只在服务器自己身上开着。账号默认 admin，密码写在服务器文件 /etc/airgap-mirror/agent.env 里。</p></div>
+      <div><h2>连接软件源</h2><p>填写服务器地址，账号 admin，密码在服务器文件 /etc/airgap-mirror/agent.env</p></div>
       <span className={`connection ${overview?.connected ? 'ok' : ''}`}>{overview?.connected ? '已连接' : '未连接'}</span>
     </div>
 
@@ -140,14 +139,14 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged }: Prop
 
     <div className="card table-card">
       <div className="card-title">
-        <span>已经登记的软件源</span>
-        <div className="button-row">{overview ? <>
+        <span>已登记软件源</span>
+        <div className="button-row">{overview && <>
           <span>{groupByRoot(overview.sources).length} 个目录 · {overview.sources.length} 个版本</span>
           {overview.sources[0] && <span>{formatBytes(overview.sources[0].capacity.freeBytes)} 可用</span>}
           <button disabled={busy} onClick={() => setEditor('create')}>新建软件源</button>
-        </> : <span>等待连接</span>}</div>
+        </>}</div>
       </div>
-      <p>一个目录算一个软件源，下面列出它包含的版本。装软件请打开 http://mirror.costar.com/mirror-list ，下载一次脚本即可。文件个数要等服务器统计完成后才有数字。请在网页上提前统计，不要在这里对几 TB 的目录现点现算。</p>
+      <p>每个目录一个软件源，下列包含的版本。使用方式可打开 http://mirror.costar.com/mirror-list 下载脚本。首次同步请提前在控制台进行统计。</p>
       <div className="table-wrap"><table><thead><tr><th></th><th>目录</th><th>已统计的文件</th><th>更新时间</th></tr></thead>
         <tbody>{overview?.sources.length ? groupByRoot(overview.sources).map(group => {
           const ids = group.items.map(row => row.source.id)
@@ -162,7 +161,7 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged }: Prop
             <td>{formatCount(objects)}<small>{formatBytes(bytes)}</small></td>
             <td>{formatDate(updated)}</td>
           </tr>
-        }) : <tr><td colSpan={4} className="empty">连上服务器后，这里列出已经登记的软件源。</td></tr>}</tbody>
+        }) : <tr><td colSpan={4} className="empty">连接后显示在这里。</td></tr>}</tbody>
       </table></div>
     </div>
 
@@ -190,8 +189,6 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged }: Prop
         </tr>) : <tr><td colSpan={7} className="empty">该源没有同步记录。</td></tr>}</tbody>
       </table></div>
     </div>}
-
-    <MaintenancePanel overview={overview} />
 
     <div className="card export-row">
       <div><h3>导出源清单</h3><p>只保存软件源的名单和当前版本，不包含软件包本身。拿到能上网的电脑后，用它计算还要下载哪些新文件。</p></div>

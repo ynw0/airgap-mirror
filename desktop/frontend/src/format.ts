@@ -25,11 +25,6 @@ const cursorKindLabels: Record<string, string> = {
   'maven-central-dependency-set': 'Maven 依赖',
 }
 
-const jobKindLabels: Record<string, string> = {
-  INVENTORY: '统计文件',
-  GC: '清理没用的文件',
-}
-
 const transferKindLabels: Record<string, string> = {
   manifest: '清单',
   pack: '数据包',
@@ -62,11 +57,6 @@ export function formatStatus(status?: string): string {
 export function formatCursorKind(kind?: string): string {
   if (!kind) return '—'
   return cursorKindLabels[kind] ?? kind
-}
-
-export function formatJobKind(kind?: string): string {
-  if (!kind) return '—'
-  return jobKindLabels[kind] ?? kind
 }
 
 export function formatTransferKind(kind?: string): string {

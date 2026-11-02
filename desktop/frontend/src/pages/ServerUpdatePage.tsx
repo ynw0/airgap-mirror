@@ -32,7 +32,7 @@ export function ServerUpdatePage({ overview }: Props) {
   }
   async function transfer() {
     if (!bundle) { await validate(); return }
-    if (!overview?.connected) { setMessage('请先打开「服务器上的软件源」，连上服务器。'); return }
+    if (!overview?.connected) { setMessage('请先打开「连接软件源」，连上服务器。'); return }
     setRunning(true); setMessage(''); setResult(null)
     try {
       const value = await app().TransferBatchDirectory(path, { chunkSize: Math.round(chunkMiB * 1024 * 1024), requestId: requestID.trim() || undefined })
