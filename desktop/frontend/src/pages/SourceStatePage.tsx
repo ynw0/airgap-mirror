@@ -147,7 +147,7 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged }: Prop
           <button disabled={busy} onClick={() => setEditor('create')}>新建软件源</button>
         </> : <span>等待连接</span>}</div>
       </div>
-      <p>装软件请打开 http://mirror.costar.com/mirror-list ，下载脚本后运行。下面的文件个数要等统计完成后才有数字。目录里缺了的文件会跳过，不会让整次统计失败。</p>
+      <p>一个目录算一个软件源，下面列出它包含的版本。装软件请打开 http://mirror.costar.com/mirror-list ，下载一次脚本即可。文件个数要等服务器统计完成后才有数字。请在网页上提前统计，不要在这里对几 TB 的目录现点现算。</p>
       <div className="table-wrap"><table><thead><tr><th></th><th>目录</th><th>已统计的文件</th><th>更新时间</th></tr></thead>
         <tbody>{overview?.sources.length ? groupByRoot(overview.sources).map(group => {
           const ids = group.items.map(row => row.source.id)

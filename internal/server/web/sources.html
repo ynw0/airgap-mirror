@@ -43,7 +43,7 @@
   </header>
   <main>
     <section class="card">
-      <p>这个页面不用登录。下载脚本后，在要装软件的电脑上运行。选好电脑系统、处理器、系统版本，以及要配置的软件。</p>
+      <p>这个页面不用登录。一个目录算一个软件源，下面的系统版本都写在同一次脚本里。选好电脑系统和版本后下载，运行这一个脚本即可。</p>
       <p id="pageUrl"></p>
       <button class="primary" id="copyAll" type="button" disabled>下载配置脚本</button>
       <div id="list"></div>
@@ -106,19 +106,31 @@
         const keyReady = keyResp.includes('BEGIN PGP PUBLIC KEY BLOCK')
         copyAll.disabled = !sources.some(usable)
         copyAll.onclick = () => window.AirgapSetup.open({ sources, key: keyResp, focus: null })
-        list.innerHTML = sources.map(src => {
-          let preview = src.publicUrl || ''
-          if (src.type === 'apt' && src.suite) preview = aptLine(src)
-          const button = usable(src)
-            ? '<button type="button" class="primary" data-script="' + escapeHtml(src.id) + '">下载配置脚本</button>'
-            : '<p>这条源还不能生成脚本。</p>'
-          return '<div class="repo"><strong>' + escapeHtml(src.name) + '</strong> · ' + escapeHtml(src.type) +
-            (src.enabled ? '' : ' · 已停用') +
-            '<pre>' + escapeHtml(preview) + '</pre>' + button + '</div>'
+        const groups = new Map()
+        sources.forEach(src => {
+          const key = src.type === 'apt' ? (src.publicUrl || src.id) : src.id
+          if (!groups.has(key)) groups.set(key, [])
+          groups.get(key).push(src)
+        })
+        const grouped = Array.from(groups.values())
+        list.innerHTML = grouped.map((group, index) => {
+          const first = group[0]
+          let title = first.name
+          try {
+            const parts = new URL(first.publicUrl).pathname.split('/').filter(Boolean)
+            if (parts.length) title = parts[parts.length - 1]
+          } catch (e) { /* 用原来的名称 */ }
+          const suites = group.map(src => src.suite).filter(Boolean).sort()
+          const preview = suites.length ? suites.join('、') : (first.publicUrl || '')
+          const button = group.some(usable)
+            ? '<button type="button" class="primary" data-script="' + index + '">下载配置脚本</button>'
+            : '<p>这个软件源还不能生成脚本。</p>'
+          return '<div class="repo"><strong>' + escapeHtml(title) + '</strong> · ' + escapeHtml(first.type) +
+            '<p>包含这些版本：' + escapeHtml(preview) + '</p>' + button + '</div>'
         }).join('')
         list.querySelectorAll('[data-script]').forEach(btn => btn.onclick = () => {
-          const focus = sources.find(src => src.id === btn.dataset.script)
-          window.AirgapSetup.open({ sources, key: keyResp, focus })
+          const group = grouped[Number(btn.dataset.script)]
+          window.AirgapSetup.open({ sources: group, key: keyResp, focus: group.find(src => src.type === 'apt') || group[0] })
         })
         if (hasApt && !keyReady) say('服务器上还没有 APT 公钥，APT 脚本还下不了。', true)
       } catch (e) { say(e.message, true) }

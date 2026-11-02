@@ -6,6 +6,17 @@ import { familiesFor, loadUpstreams, saveUpstreams, builtinUpstreams, type Upstr
 
 type Props = { capsules: StateCapsule[]; onCapsules: (items: StateCapsule[]) => void }
 
+function groupSyncSources(rows: StateCapsule['sources']) {
+  const map = new Map<string, { label: string; items: StateCapsule['sources'] }>()
+  for (const row of rows) {
+    const label = row.source.rootPath || row.source.publicUrl || row.source.name
+    const found = map.get(label)
+    if (found) found.items.push(row)
+    else map.set(label, { label, items: [row] })
+  }
+  return Array.from(map.values())
+}
+
 const TIB = 1024 ** 4
 const GIB = 1024 ** 3
 
@@ -142,7 +153,7 @@ export function InternetSyncPage({ capsules, onCapsules }: Props) {
 
     <div className="card form-grid sync-selector">
       <label>源清单<select value={capsuleID} onChange={e => setCapsuleID(e.target.value)}><option value="">请选择</option>{capsules.map(c => <option key={c.id} value={c.id}>{shortID(c.id)} · {formatDate(c.exportedAt)}</option>)}</select></label>
-      <label>源<select value={sourceID} onChange={e => { setSourceID(e.target.value); setProbe(null); setPlan(null); setEpochView(null) }}><option value="">请选择</option>{capsule?.sources.map(s => <option key={s.source.id} value={s.source.id}>{s.source.name}</option>)}</select></label>
+      <label>软件源<select value={sourceID} onChange={e => { setSourceID(e.target.value); setProbe(null); setPlan(null); setEpochView(null) }}><option value="">请选择</option>{groupSyncSources(capsule?.sources ?? []).map(group => <optgroup key={group.label} label={group.label}>{group.items.map(s => <option key={s.source.id} value={s.source.id}>{s.source.name}</option>)}</optgroup>)}</select></label>
       <label>上游地址<select value={visiblePresets.some(item => item.url === upstream) ? upstream : ''} onChange={e => { if (e.target.value) setUpstream(e.target.value) }}><option value="">自己填写</option>{visiblePresets.map(item => <option key={item.id} value={item.url}>{item.name}</option>)}</select></label>
       <label>地址<input value={upstream} onChange={e => setUpstream(e.target.value)} placeholder="https://mirrors.tuna.tsinghua.edu.cn/debian" /></label>
       <div className="button-row align-end"><button type="button" onClick={addPreset}>添加</button><button type="button" onClick={removePreset}>删除</button><button type="button" onClick={restorePresets}>恢复内置</button></div>

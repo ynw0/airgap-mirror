@@ -25,8 +25,9 @@ type MaintenanceRunner struct {
 	Candidates ports.GCCandidateFactory
 	Now        func() time.Time
 
-	mu      sync.Mutex
-	cancels map[string]context.CancelFunc
+	mu            sync.Mutex
+	cancels       map[string]context.CancelFunc
+	inventoryGate sync.Mutex
 }
 
 func NewMaintenanceRunner(root context.Context, sources ports.ServerStore, jobs ports.MaintenanceStore, catalog ports.CatalogStore, registry ports.AdapterRegistry, factory ports.CatalogBuildFactory) *MaintenanceRunner {
@@ -118,6 +119,13 @@ func (r *MaintenanceRunner) runInventory(ctx context.Context, job domain.Mainten
 		delete(r.cancels, job.ID)
 		r.mu.Unlock()
 	}()
+	// 同一个大目录下的多个套件会一起排队。一次只统计一个，避免几 TB 的磁盘同时被扫几遍。
+	r.inventoryGate.Lock()
+	defer r.inventoryGate.Unlock()
+	if ctx.Err() != nil {
+		r.finishCancelled(job.ID)
+		return
+	}
 
 	if err := r.transition(job.ID, domain.MaintenanceRunning, ""); err != nil {
 		return

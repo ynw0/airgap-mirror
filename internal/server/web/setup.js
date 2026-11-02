@@ -213,7 +213,7 @@
     else if (focus && focus.type === 'apt' && repoOf(focus.publicUrl) === 'debian') os.value = 'debian'
     else if (os.value === 'windows' && env.value === 'apt') os.value = 'ubuntu'
     fillVersions(version, os.value, preferred)
-    hint.textContent = '下载后直接运行。Ubuntu 和 Debian 会装上签名钥匙并更新软件源。Python、Maven、Conda、Gradle、Jenkins 会把软件改成使用这台内网服务器。系统版本只在配置 Ubuntu 或 Debian 时有用。'
+    hint.textContent = '下载后运行这一个脚本即可。选 bookworm 时，会同时写入 bookworm、bookworm-updates、bookworm-backports 这些同目录下的版本，并装上签名钥匙。Python、Maven、Conda、Gradle、Jenkins 会把软件改成使用这台内网服务器。'
     os.onchange = function () { fillVersions(version, os.value, preferred) }
     form.onsubmit = function (event) {
       event.preventDefault()

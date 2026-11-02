@@ -61,7 +61,7 @@
     <section id="app" hidden>
       <section class="card">
         <h2>已登记的源</h2>
-        <p>这里是服务器已经记住的软件源。点「下载配置脚本」，在要装软件的电脑上运行。点「统计文件」会在后台数磁盘上的文件，数完会通知你。</p>
+        <p>一个目录算一个软件源。Debian、Ubuntu 下面的 bookworm、bookworm-updates 这些版本写在这个源里面，不单独占一条。下载一次脚本就会把这些版本一起写好。统计文件在服务器后台进行，数完会通知你。几 TB 的目录会等很久，可以离开这个页面。</p>
         <div id="sources"></div>
       </section>
       <section class="card">
@@ -179,15 +179,15 @@
       try { return new Map(JSON.parse(sessionStorage.getItem('inv') || '[]')) } catch { return new Map() }
     }
     function saveWatched(map) { sessionStorage.setItem('inv', JSON.stringify(Array.from(map.entries()))) }
-    async function startInventory(id) {
-      const src = registered.find(item => item.id === id)
-      const name = src ? src.name : id
+    async function startGroupInventory(group) {
       try {
-        const job = await api('POST', 'api/v1/sources/' + id + '/inventory')
         const watched = loadWatched()
-        watched.set(job.id, name)
+        for (const src of group) {
+          const job = await api('POST', 'api/v1/sources/' + src.id + '/inventory')
+          watched.set(job.id, src.name || repoTitle(src))
+        }
         saveWatched(watched)
-        say(name + ' 已经开始统计磁盘上的文件，统计完会通知你。文件很多时要等很久。')
+        say(repoTitle(group[0]) + ' 已在服务器后台统计。一个目录里的各个版本会排队，一次只统计一个。文件很多时要等很久，可以离开这个页面。')
         if (window.Notification && Notification.permission === 'default') Notification.requestPermission()
       } catch (e) { say(e.message, true) }
     }
@@ -216,30 +216,50 @@
         const host = document.querySelector('#sources')
         knownKeys = new Set(rows.map(src => sourceKey(src.rootPath, (src.config || {}).suite)))
         if (!rows.length) { host.innerHTML = '<p>还没有登记。扫描下面的目录，再点「登记」。</p>'; return }
-        host.innerHTML = rows.map(src => {
-          const cfg = src.config || {}
-          let command = src.publicUrl || ''
-          if (src.type === 'apt') {
-            command = 'deb [signed-by=/etc/apt/keyrings/airgap-mirror.gpg] ' + src.publicUrl + ' ' + (cfg.suite || '') + ' ' + (cfg.components || []).join(' ')
-          } else if (src.type === 'pypi') {
-            const index = String(src.publicUrl || '').endsWith('/simple') ? src.publicUrl : src.publicUrl + '/simple'
-            command = 'pip install --index-url ' + index + ' --trusted-host ' + location.hostname
-          } else if (src.type === 'maven' || src.type === 'conda' || src.type === 'gradle' || src.type === 'jenkins') {
-            command = src.publicUrl
-          }
-          return '<div class="repo"><strong>' + escapeHtml(src.name) + '</strong><div class="path">' + escapeHtml(src.rootPath || '') + '</div><pre>' + escapeHtml(command) + '</pre><button type="button" data-script="' + escapeHtml(src.id) + '">下载配置脚本</button> <button type="button" data-inv="' + escapeHtml(src.id) + '">统计文件</button> <button type="button" data-del="' + escapeHtml(src.id) + '">删除登记</button></div>'
+        const groups = groupSources(registered)
+        host.innerHTML = groups.map((group, index) => {
+          const first = group[0]
+          const suites = group.map(src => src.suite).filter(Boolean).sort()
+          const suiteText = suites.length ? '包含这些版本：' + suites.join('、') : first.publicUrl
+          return '<div class="repo"><strong>' + escapeHtml(repoTitle(first)) + '</strong> · ' + escapeHtml(typeName(first.type)) +
+            '<div class="path">' + escapeHtml(first.rootPath || first.publicUrl || '') + '</div><p>' + escapeHtml(suiteText) + '</p>' +
+            '<button type="button" class="primary" data-script="' + index + '">下载配置脚本</button> <button type="button" data-inv="' + index + '">统计文件</button> <button type="button" data-del="' + index + '">删除这个软件源</button></div>'
         }).join('')
         host.querySelectorAll('[data-script]').forEach(btn => btn.onclick = () => {
           if (!window.AirgapSetup) { say('配置脚本组件没加载出来。', true); return }
-          window.AirgapSetup.open({ sources: registered, key: aptKey, focus: registered.find(src => src.id === btn.dataset.script) })
+          const group = groups[Number(btn.dataset.script)]
+          window.AirgapSetup.open({ sources: group, key: aptKey, focus: group.find(src => src.type === 'apt') || group[0] })
         })
-        host.querySelectorAll('[data-inv]').forEach(btn => btn.onclick = () => startInventory(btn.dataset.inv))
-        host.querySelectorAll('[data-del]').forEach(btn => btn.onclick = () => removeSource(btn.dataset.del))
+        host.querySelectorAll('[data-inv]').forEach(btn => btn.onclick = () => startGroupInventory(groups[Number(btn.dataset.inv)]))
+        host.querySelectorAll('[data-del]').forEach(btn => btn.onclick = () => removeGroup(groups[Number(btn.dataset.del)]))
       } catch (e) { say(e.message, true) }
     }
-    async function removeSource(id) {
-      if (!confirm('只删除系统里的登记，不删除磁盘上的软件包。')) return
-      try { await api('DELETE', 'api/v1/sources/' + id); say('已删除登记'); loadSources() } catch (e) { say(e.message, true) }
+    function typeName(type) {
+      return { apt: 'Ubuntu / Debian', pypi: 'Python', maven: 'Maven', conda: 'Conda', gradle: 'Gradle', jenkins: 'Jenkins' }[type] || type
+    }
+    function repoTitle(src) {
+      try {
+        const parts = new URL(src.publicUrl).pathname.split('/').filter(Boolean)
+        if (parts.length) return parts[parts.length - 1]
+      } catch (e) { /* 地址不完整时用名称 */ }
+      return String(src.name || '').split(' ')[0] || src.name
+    }
+    function groupSources(rows) {
+      const map = new Map()
+      rows.forEach(src => {
+        const key = src.type === 'apt' ? (src.rootPath || src.publicUrl || src.id) : (src.rootPath || src.id)
+        if (!map.has(key)) map.set(key, [])
+        map.get(key).push(src)
+      })
+      return Array.from(map.values())
+    }
+    async function removeGroup(group) {
+      if (!confirm('删除「' + repoTitle(group[0]) + '」的 ' + group.length + ' 条登记。磁盘上的软件包不会删除。')) return
+      try {
+        for (const src of group) await api('DELETE', 'api/v1/sources/' + src.id)
+        say('已删除这个软件源的登记')
+        loadSources()
+      } catch (e) { say(e.message, true) }
     }
     document.querySelector('#scan').onclick = async () => {
       say('')
