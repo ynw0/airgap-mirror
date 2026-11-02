@@ -58,16 +58,86 @@ fi
 install -D -m 0644 "${REPO_ROOT}/deploy/systemd/airgap-mirror-agent.service" /etc/systemd/system/airgap-mirror-agent.service
 systemctl daemon-reload
 systemctl enable airgap-mirror-agent.service
+systemctl restart airgap-mirror-agent
+
+# 在现有网站配置里补上 /mirror-list。已有的软件目录别名不动。检查失败就恢复原文件。
+configure_apache() {
+  local ctl="" site="" backup="" tmp=""
+  if command -v apache2ctl >/dev/null 2>&1; then
+    ctl=apache2ctl
+  elif command -v apachectl >/dev/null 2>&1; then
+    ctl=apachectl
+  else
+    echo "这台机器没有 Apache，网站配置没有改。"
+    return 0
+  fi
+  local candidate
+  for candidate in /etc/apache2/sites-enabled/*.conf; do
+    [[ -f "${candidate}" ]] || continue
+    if grep -Eq 'ProxyPass[[:space:]]+/mirror-control/|ServerName[[:space:]]+mirror\.costar\.com' "${candidate}"; then
+      site="$(readlink -f "${candidate}")"
+      break
+    fi
+  done
+  if [[ -z "${site}" ]]; then
+    echo "没有找到已启用的镜像网站，Apache 没有改。"
+    return 0
+  fi
+  if grep -q 'Location[[:space:]]\+/mirror-list' "${site}"; then
+    echo "Apache 已经把 /mirror-list 转到本机代理：${site}"
+    return 0
+  fi
+  if command -v a2enmod >/dev/null 2>&1; then
+    a2enmod proxy proxy_http >/dev/null
+  fi
+  backup="${site}.airgap-bak"
+  tmp="$(mktemp)"
+  cp -a "${site}" "${backup}"
+  if grep -Eq 'ProxyPassReverse[[:space:]]+/mirror-control/' "${site}"; then
+    awk '
+      /ProxyPassReverse[[:space:]]+\/mirror-control\// && !done {
+        print
+        print ""
+        print "    <Location /mirror-list>"
+        print "        ProxyPass http://127.0.0.1:8787/mirror-list"
+        print "        ProxyPassReverse http://127.0.0.1:8787/mirror-list"
+        print "    </Location>"
+        done = 1
+        next
+      }
+      { print }
+    ' "${site}" > "${tmp}"
+  else
+    awk '
+      /<\/VirtualHost>/ && !done {
+        print "    ProxyPass        /mirror-control/ http://127.0.0.1:8787/ nocanon"
+        print "    ProxyPassReverse /mirror-control/ http://127.0.0.1:8787/"
+        print "    <Location /mirror-list>"
+        print "        ProxyPass http://127.0.0.1:8787/mirror-list"
+        print "        ProxyPassReverse http://127.0.0.1:8787/mirror-list"
+        print "    </Location>"
+        done = 1
+      }
+      { print }
+    ' "${site}" > "${tmp}"
+  fi
+  cat "${tmp}" > "${site}"
+  rm -f "${tmp}"
+  if ! "${ctl}" configtest; then
+    cp -a "${backup}" "${site}"
+    echo "Apache 配置检查失败，已恢复 ${site}" >&2
+    exit 1
+  fi
+  systemctl reload apache2
+  echo "已把 /mirror-list 写进 ${site} ，并重新加载 Apache。"
+}
+
+configure_apache
 
 echo
-echo "Agent files installed."
-echo "Before starting the service:"
-echo "  1. Grant user '${SERVICE_USER}' write permission to every configured repository RootPath."
-echo "  2. Adapt deploy/apache/airgap-mirror.conf to the existing Apache VirtualHost."
-echo "  3. Confirm ${ENV_FILE} and the repository source definitions."
-echo
-echo "Then run:"
-echo "  systemctl start airgap-mirror-agent"
-echo "  systemctl status airgap-mirror-agent --no-pager"
-echo
-echo "The installer intentionally does not modify Apache or existing repository trees."
+echo "安装完成。"
+echo "本机管理页：http://127.0.0.1:8787/"
+echo "别的电脑：http://mirror.costar.com/mirror-control/"
+echo "不用登录的软件源：http://mirror.costar.com/mirror-list"
+echo "账号 admin。密码在 ${ENV_FILE} 。已有密码文件不会被覆盖。"
+echo "磁盘上的软件包目录没有改动。"
