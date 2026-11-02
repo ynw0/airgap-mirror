@@ -37,7 +37,7 @@ func (a *Adapter) Inventory(ctx context.Context, req ports.InventoryRequest, sin
 
 	var scannedObjects, scannedBytes int64
 	report := func(force bool) error {
-		if req.Report == nil || (!force && scannedObjects%4096 != 0) {
+		if req.Report == nil {
 			return nil
 		}
 		return req.Report(ports.InventoryProgress{ScannedObjects: scannedObjects, ScannedBytes: scannedBytes})

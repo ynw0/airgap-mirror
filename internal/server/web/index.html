@@ -36,6 +36,12 @@
     .path, pre { font-family: Consolas, monospace; font-size: 13px; white-space: pre-wrap; word-break: break-all; }
     .error { color: #d14343; }
     .ok { color: #1f8a4c; }
+    #inventoryBanner { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); width: min(720px, calc(100% - 24px)); z-index: 40; background: #1d4ed8; color: white; border-radius: 14px; padding: 16px 18px; box-shadow: 0 12px 40px rgba(0,0,0,.35); }
+    #inventoryBanner strong { display: block; font-size: 22px; margin-bottom: 6px; }
+    #inventoryBanner span { display: block; font-size: 16px; line-height: 1.5; }
+    #inventoryBanner.done { background: #146c43; }
+    #inventoryBanner.error { background: #9f2d2d; }
+    #inventoryBanner[hidden] { display: none; }
     details { margin-top: 8px; }
   </style>
 </head>
@@ -47,6 +53,7 @@
       <button id="theme" type="button">切换亮色</button>
     </span>
   </header>
+  <div id="inventoryBanner" hidden><strong></strong><span></span></div>
   <main>
     <section class="card" id="loginCard">
       <h2>登录</h2>
@@ -175,39 +182,111 @@
       const cfg = src.config || {}
       return { id: src.id, name: src.name, type: src.type, enabled: src.enabled, publicUrl: src.publicUrl, suite: cfg.suite || '', components: cfg.components || [], channels: cfg.channels || [], entry: cfg.entry || '' }
     }
+    let inventoryStarting = false
     function loadWatched() {
-      try { return new Map(JSON.parse(sessionStorage.getItem('inv') || '[]')) } catch { return new Map() }
+      try {
+        const raw = JSON.parse(sessionStorage.getItem('inv') || '[]')
+        const map = new Map()
+        raw.forEach(entry => {
+          if (!Array.isArray(entry)) return
+          const info = typeof entry[1] === 'string' ? { name: entry[1], status: 'QUEUED', objects: 0, bytes: 0 } : entry[1]
+          map.set(entry[0], info)
+        })
+        return map
+      } catch { return new Map() }
     }
     function saveWatched(map) { sessionStorage.setItem('inv', JSON.stringify(Array.from(map.entries()))) }
+    function formatSize(bytes) {
+      const units = ['B', 'KB', 'MB', 'GB', 'TB']
+      let value = Number(bytes) || 0
+      let index = 0
+      while (value >= 1024 && index < units.length - 1) { value /= 1024; index++ }
+      return (index === 0 ? String(value) : value.toFixed(1)) + ' ' + units[index]
+    }
+    function showInventory(title, detail, kind) {
+      const box = document.querySelector('#inventoryBanner')
+      box.hidden = false
+      box.className = kind || ''
+      box.querySelector('strong').textContent = title
+      box.querySelector('span').textContent = detail
+    }
+    function paintInventoryButtons() {
+      const active = Array.from(loadWatched().values()).some(info => info.status === 'QUEUED' || info.status === 'RUNNING')
+      document.querySelectorAll('[data-inv]').forEach(btn => { btn.disabled = inventoryStarting || active })
+    }
     async function startGroupInventory(group) {
+      if (inventoryStarting || Array.from(loadWatched().values()).some(info => info.status === 'QUEUED' || info.status === 'RUNNING')) {
+        showInventory('统计已经在进行', '请看页面上方的蓝条。不要重复点击，重复点击也不会更快。', '')
+        return
+      }
+      inventoryStarting = true
+      paintInventoryButtons()
+      showInventory('正在开始统计 ' + repoTitle(group[0]), '正在排队。页面上方会一直显示已经统计了多少，直到完成。', '')
       try {
         const watched = loadWatched()
         for (const src of group) {
           const job = await api('POST', 'api/v1/sources/' + src.id + '/inventory')
-          watched.set(job.id, src.name || repoTitle(src))
+          watched.set(job.id, { name: src.name || repoTitle(src), status: job.status || 'QUEUED', objects: 0, bytes: 0 })
         }
         saveWatched(watched)
-        say(repoTitle(group[0]) + ' 已在服务器后台统计。一个目录里的各个版本会排队，一次只统计一个。文件很多时要等很久，可以离开这个页面。')
+        showInventory('统计已经开始', repoTitle(group[0]) + ' 的各个版本会一个一个统计。请看上方数字增加。', '')
         if (window.Notification && Notification.permission === 'default') Notification.requestPermission()
-      } catch (e) { say(e.message, true) }
+        await refreshInventory()
+      } catch (e) {
+        showInventory('统计没有开始', e.message, 'error')
+      } finally {
+        inventoryStarting = false
+        paintInventoryButtons()
+      }
     }
-    setInterval(async () => {
+    async function refreshInventory() {
       const watched = loadWatched()
-      if (!token || !watched.size) return
-      for (const [id, name] of Array.from(watched)) {
+      if (!token || !watched.size) { paintInventoryButtons(); return }
+      let failedFetch = false
+      for (const [id, info] of watched) {
         try {
           const job = await api('GET', 'api/v1/maintenance/' + id)
-          if (job.status !== 'COMPLETED' && job.status !== 'FAILED' && job.status !== 'CANCELLED') continue
-          watched.delete(id)
-          const text = job.status === 'COMPLETED'
-            ? name + ' 统计完成，一共 ' + (job.scannedObjects || 0) + ' 个文件'
-            : name + (job.status === 'FAILED' ? ' 统计失败' : ' 统计已取消') + (job.errorText ? '：' + job.errorText : '')
-          say(text, job.status === 'FAILED')
-          if (window.Notification && Notification.permission === 'granted') new Notification('统计文件', { body: text })
-        } catch (e) { /* 下一轮再查 */ }
+          info.status = job.status
+          info.objects = job.scannedObjects || 0
+          info.bytes = job.scannedBytes || 0
+          info.error = job.errorText || ''
+        } catch (e) { failedFetch = true }
       }
+      if (failedFetch) { saveWatched(watched); paintInventoryButtons(); return }
+      const items = Array.from(watched.values())
+      const running = items.filter(info => info.status === 'RUNNING')
+      const queued = items.filter(info => info.status === 'QUEUED')
+      const done = items.filter(info => info.status === 'COMPLETED')
+      const failed = items.filter(info => info.status === 'FAILED' || info.status === 'CANCELLED')
+      if (running.length || queued.length) {
+        saveWatched(watched)
+        paintInventoryButtons()
+        const finishedObjects = done.reduce((sum, info) => sum + (info.objects || 0), 0)
+        const current = running[0]
+        if (current) {
+          showInventory(
+            '正在统计 ' + current.name,
+            '这个版本已经统计 ' + current.objects + ' 个文件，' + formatSize(current.bytes) + '。已经完成 ' + done.length + ' 个版本，共 ' + finishedObjects + ' 个文件。后面还有 ' + queued.length + ' 个版本在排队。',
+            ''
+          )
+        } else {
+          showInventory('统计已经排队', '马上开始。一共还有 ' + queued.length + ' 个版本。', '')
+        }
+        return
+      }
+      watched.clear()
       saveWatched(watched)
-    }, 4000)
+      paintInventoryButtons()
+      if (failed.length) {
+        showInventory('统计失败', failed.map(info => info.name + (info.error ? '：' + info.error : '')).join('；'), 'error')
+        return
+      }
+      const total = done.reduce((sum, info) => sum + (info.objects || 0), 0)
+      showInventory('统计完成', '一共统计了 ' + total + ' 个文件。' + done.map(info => info.name + ' ' + info.objects + ' 个').join('；'), 'done')
+      if (window.Notification && Notification.permission === 'granted') new Notification('统计完成', { body: '一共 ' + total + ' 个文件' })
+    }
+    setInterval(() => { refreshInventory() }, 2000)
+    if (token) refreshInventory()
     async function loadSources() {
       try {
         const rows = await api('GET', 'api/v1/sources') || []
@@ -232,6 +311,7 @@
         })
         host.querySelectorAll('[data-inv]').forEach(btn => btn.onclick = () => startGroupInventory(groups[Number(btn.dataset.inv)]))
         host.querySelectorAll('[data-del]').forEach(btn => btn.onclick = () => removeGroup(groups[Number(btn.dataset.del)]))
+        paintInventoryButtons()
       } catch (e) { say(e.message, true) }
     }
     function typeName(type) {
