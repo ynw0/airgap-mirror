@@ -1,89 +1,73 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>已登记的源</title>
+  <title>软件源</title>
   <style>
-    :root, [data-theme="dark"] {
-      color-scheme: dark;
-      --bg: #0c1017; --card: #121922; --line: #243041; --text: #e8edf5; --muted: #8d9aab;
-      --btn: #161e29; --primary: #2c64d8;
-    }
-    [data-theme="light"] {
+    :root, [data-theme="light"] {
       color-scheme: light;
-      --bg: #f4f6f8; --card: #fff; --line: #d5dde6; --text: #1c2430; --muted: #5c6b7c;
-      --btn: #eef2f6; --primary: #1d4ed8;
+      --bg: #f4f4f2; --text: #1c1917; --muted: #57534e; --line: #d6d3d1; --btn: #1c1917; --btntext: #fff;
+    }
+    [data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #171614; --text: #f5f5f4; --muted: #a8a29e; --line: #44403c; --btn: #f5f5f4; --btntext: #171614;
     }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif; background: var(--bg); color: var(--text); }
-    header, main { width: min(980px, calc(100% - 28px)); margin: 0 auto; }
-    header { display: flex; justify-content: space-between; align-items: center; padding: 22px 0 8px; }
-    header span { display: flex; gap: 12px; align-items: center; }
-    h1 { margin: 0; font-size: 26px; }
-    p { color: var(--muted); line-height: 1.55; }
-    a { color: var(--text); }
-    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin: 12px 0; }
-    button { border: 1px solid var(--line); background: var(--btn); color: var(--text); border-radius: 8px; padding: 9px 14px; cursor: pointer; font: inherit; }
-    button.primary { background: var(--primary); border-color: var(--primary); color: white; }
-    button:disabled { opacity: .5; cursor: not-allowed; }
-    .repo { border-top: 1px solid var(--line); padding: 12px 0; }
-    pre { font-family: Consolas, monospace; font-size: 13px; white-space: pre-wrap; word-break: break-all; }
-    .error { color: #d14343; }
-    .ok { color: #1f8a4c; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif; }
+    header, main { width: min(880px, calc(100% - 40px)); margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: baseline; padding: 28px 0 4px; }
+    h1 { margin: 0; font-size: 22px; font-weight: 650; }
+    nav { display: flex; gap: 16px; align-items: center; }
+    a, button.link { color: var(--muted); background: none; border: 0; padding: 0; font: inherit; cursor: pointer; text-decoration: none; }
+    a:hover, button.link:hover { color: var(--text); }
+    section { margin-top: 26px; }
+    h2 { display: flex; justify-content: space-between; align-items: center; margin: 0 0 4px; padding-bottom: 6px; border-bottom: 1px solid var(--line); font-size: 18px; }
+    button.go { border: 1px solid var(--btn); background: var(--btn); color: var(--btntext); border-radius: 4px; padding: 4px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+    .ver { display: grid; grid-template-columns: 168px 1fr; gap: 4px 18px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+    .ver strong { font-weight: 600; }
+    .ver span { color: var(--muted); }
+    .soft { display: flex; justify-content: space-between; gap: 16px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+    .addr { color: var(--muted); font-family: Consolas, "Cascadia Mono", monospace; font-size: 13px; word-break: break-all; }
+    .error { color: #b91c1c; }
+    #message { min-height: 1.4em; }
   </style>
 </head>
 <body>
   <header>
-    <h1>已登记的源</h1>
-    <span>
+    <h1>软件源</h1>
+    <nav>
       <a id="home" href="/mirror-control/">管理</a>
-      <button id="theme" type="button">切换亮色</button>
-    </span>
+      <button id="theme" class="link" type="button">暗色</button>
+    </nav>
   </header>
   <main>
-    <section class="card">
-      <p>这个页面不用登录。一个目录算一个软件源，下面的系统版本都写在同一次脚本里。选好电脑系统和版本后下载，运行这一个脚本即可。</p>
-      <p id="pageUrl"></p>
-      <button class="primary" id="copyAll" type="button" disabled>下载配置脚本</button>
-      <div id="list"></div>
-    </section>
+    <div id="list"></div>
     <p id="message"></p>
   </main>
   <script>
     const messageEl = document.querySelector('#message')
     const themeBtn = document.querySelector('#theme')
-    const savedTheme = localStorage.getItem('theme') || 'dark'
+    const savedTheme = localStorage.getItem('theme') || 'light'
     document.documentElement.dataset.theme = savedTheme
-    themeBtn.textContent = savedTheme === 'dark' ? '切换亮色' : '切换暗色'
+    themeBtn.textContent = savedTheme === 'dark' ? '亮色' : '暗色'
     themeBtn.onclick = () => {
       const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'
       document.documentElement.dataset.theme = next
       localStorage.setItem('theme', next)
-      themeBtn.textContent = next === 'dark' ? '切换亮色' : '切换暗色'
+      themeBtn.textContent = next === 'dark' ? '亮色' : '暗色'
     }
     const apiBase = location.port === '8787' ? '' : '/mirror-control'
     document.querySelector('#home').href = location.port === '8787' ? '/' : '/mirror-control/'
-    document.querySelector('#pageUrl').textContent = location.href
     function say(text, bad) {
       messageEl.textContent = text || ''
-      messageEl.className = bad ? 'error' : 'ok'
+      messageEl.className = bad ? 'error' : ''
     }
     function escapeHtml(s) {
       return String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]))
     }
-    function aptLine(src) {
-      const comps = (src.components || []).join(' ')
-      return 'deb [signed-by=/etc/apt/keyrings/airgap-mirror.gpg] ' + src.publicUrl + ' ' + src.suite + ' ' + comps
-    }
-    function usable(src) {
-      if (!src.enabled || !src.publicUrl) return false
-      if (src.type === 'apt') return !!(src.suite && src.components && src.components.length)
-      return src.type === 'pypi' || src.type === 'maven' || src.type === 'conda' || src.type === 'gradle' || src.type === 'jenkins'
-    }
     async function load() {
       const list = document.querySelector('#list')
-      const copyAll = document.querySelector('#copyAll')
       try {
         const [rows, keyResp] = await Promise.all([
           fetch(apiBase + '/api/v1/public/sources').then(async resp => {
@@ -91,48 +75,36 @@
             if (!resp.ok) throw new Error(data.error || '读不到源列表')
             return data
           }),
-          fetch(apiBase + '/api/v1/public/apt-key.asc').then(async resp => {
-            const text = await resp.text()
-            if (!resp.ok) return ''
-            return text
-          })
+          fetch(apiBase + '/api/v1/public/apt-key.asc').then(async resp => resp.ok ? resp.text() : '')
         ])
         const sources = rows || []
-        if (!sources.length) {
-          list.innerHTML = '<p>还没有登记任何源。</p>'
-          return
-        }
-        const hasApt = sources.some(src => src.type === 'apt' && src.enabled)
+        const sections = window.AirgapSetup.sections(sources)
+        if (!sections.length) { list.innerHTML = '<p>还没有登记。</p>'; return }
         const keyReady = keyResp.includes('BEGIN PGP PUBLIC KEY BLOCK')
-        copyAll.disabled = !sources.some(usable)
-        copyAll.onclick = () => window.AirgapSetup.open({ sources, key: keyResp, focus: null })
-        const groups = new Map()
-        sources.forEach(src => {
-          const key = src.type === 'apt' ? (src.publicUrl || src.id) : src.id
-          if (!groups.has(key)) groups.set(key, [])
-          groups.get(key).push(src)
-        })
-        const grouped = Array.from(groups.values())
-        list.innerHTML = grouped.map((group, index) => {
-          const first = group[0]
-          let title = first.name
-          try {
-            const parts = new URL(first.publicUrl).pathname.split('/').filter(Boolean)
-            if (parts.length) title = parts[parts.length - 1]
-          } catch (e) { /* 用原来的名称 */ }
-          const suites = group.map(src => src.suite).filter(Boolean).sort()
-          const preview = suites.length ? suites.join('、') : (first.publicUrl || '')
-          const button = group.some(usable)
-            ? '<button type="button" class="primary" data-script="' + index + '">下载配置脚本</button>'
-            : '<p>这个软件源还不能生成脚本。</p>'
-          return '<div class="repo"><strong>' + escapeHtml(title) + '</strong> · ' + escapeHtml(first.type) +
-            '<p>包含这些版本：' + escapeHtml(preview) + '</p>' + button + '</div>'
+        list.innerHTML = sections.map((section, index) => {
+          if (section.versions) {
+            const body = section.versions.map(item =>
+              '<div class="ver"><strong>' + escapeHtml(item.label) + '</strong><span>' + escapeHtml(item.suites.join('、')) + '</span></div>'
+            ).join('')
+            return '<section><h2>' + escapeHtml(section.title) + '<button type="button" class="go" data-section="' + index + '">下载配置脚本</button></h2>' + body + '</section>'
+          }
+          const items = section.items.map((item, itemIndex) =>
+            '<div class="soft"><div><strong>' + escapeHtml(item.name) + '</strong><div class="addr">' + escapeHtml(item.address) + '</div></div><button type="button" class="go" data-section="' + index + '" data-item="' + itemIndex + '">下载配置脚本</button></div>'
+          ).join('')
+          return '<section><h2>' + escapeHtml(section.title) + '</h2>' + items + '</section>'
         }).join('')
-        list.querySelectorAll('[data-script]').forEach(btn => btn.onclick = () => {
-          const group = grouped[Number(btn.dataset.script)]
-          window.AirgapSetup.open({ sources: group, key: keyResp, focus: group.find(src => src.type === 'apt') || group[0] })
+        list.querySelectorAll('[data-section]').forEach(btn => btn.onclick = () => {
+          const section = sections[Number(btn.dataset.section)]
+          const item = section.items ? section.items[Number(btn.dataset.item)] : null
+          window.AirgapSetup.open({
+            sources: item ? item.sources : section.sources,
+            key: keyResp,
+            os: section.os,
+            env: section.env,
+            mode: section.mode
+          })
         })
-        if (hasApt && !keyReady) say('服务器上还没有 APT 公钥，APT 脚本还下不了。', true)
+        if (sections.some(section => section.env === 'apt') && !keyReady) say('服务器上还没有 APT 公钥，系统软件源的脚本还下不了。', true)
       } catch (e) { say(e.message, true) }
     }
     const setup = document.createElement('script')

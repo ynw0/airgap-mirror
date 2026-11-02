@@ -49,7 +49,7 @@
   <header>
     <h1>软件源</h1>
     <span>
-      <a href="/mirror-list">已登记的源</a>
+      <a href="/mirror-list">软件源</a>
       <button id="theme" type="button">切换亮色</button>
     </span>
   </header>
@@ -58,7 +58,7 @@
     <section class="card" id="loginCard">
       <h2>登录</h2>
       <p>账号默认是 admin。密码在服务器文件 /etc/airgap-mirror/agent.env 里：有 AIRGAP_MIRROR_PASSWORD 就用它，没有就用 AIRGAP_MIRROR_TOKEN 那一行。</p>
-      <p><a href="/mirror-list">不登录查看已登记的源，并下载配置脚本。</a></p>
+      <p><a href="/mirror-list">查看软件源，下载配置脚本。</a></p>
       <div class="row">
         <label>账号<input id="user" value="admin"></label>
         <label>密码<input id="pass" type="password"></label>
@@ -298,9 +298,12 @@
         const groups = groupSources(registered)
         host.innerHTML = groups.map((group, index) => {
           const first = group[0]
-          const suites = group.map(src => src.suite).filter(Boolean).sort()
-          const suiteText = suites.length ? '包含这些版本：' + suites.join('、') : first.publicUrl
-          return '<div class="repo"><strong>' + escapeHtml(repoTitle(first)) + '</strong> · ' + escapeHtml(typeName(first.type)) +
+          const suites = group.map(src => src.suite).filter(Boolean)
+          const groupedSuites = window.AirgapSetup ? AirgapSetup.groupVersions(suites) : []
+          const suiteText = groupedSuites.length
+            ? groupedSuites.map(item => item.label + '：' + item.suites.join('、')).join('；')
+            : (first.publicUrl || '')
+          return '<div class="repo"><strong>' + escapeHtml(repoTitle(first)) + '</strong>' + typeSuffix(group) +
             '<div class="path">' + escapeHtml(first.rootPath || first.publicUrl || '') + '</div><p>' + escapeHtml(suiteText) + '</p>' +
             '<button type="button" class="primary" data-script="' + index + '">下载配置脚本</button> <button type="button" data-inv="' + index + '">统计文件</button> <button type="button" data-del="' + index + '">删除这个软件源</button></div>'
         }).join('')
@@ -314,8 +317,16 @@
         paintInventoryButtons()
       } catch (e) { say(e.message, true) }
     }
-    function typeName(type) {
-      return { apt: 'Ubuntu / Debian', pypi: 'Python', maven: 'Maven', conda: 'Conda', gradle: 'Gradle', jenkins: 'Jenkins' }[type] || type
+    function typeSuffix(group) {
+      const first = group[0]
+      if (first.type === 'apt' && window.AirgapSetup) {
+        const families = new Set(group.map(src => AirgapSetup.familyOf(AirgapSetup.baseSuite(src.suite), src.publicUrl)))
+        if (families.size === 1 && families.has('ubuntu')) return ' · Ubuntu'
+        if (families.size === 1 && families.has('debian')) return ' · Debian'
+        return ''
+      }
+      const name = { pypi: 'Python', maven: 'Maven', conda: 'Conda', gradle: 'Gradle', jenkins: 'Jenkins' }[first.type] || first.type
+      return name ? ' · ' + name : ''
     }
     function repoTitle(src) {
       try {

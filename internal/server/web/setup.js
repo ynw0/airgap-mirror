@@ -1,23 +1,138 @@
-// 按系统、架构、版本、环境生成客户端配置脚本，并提供下载。
+// 按发行版代号归类并生成客户端配置脚本。Ubuntu 与 Debian 分开，版本带发行号。
 ;(function () {
-  const versions = {
-    ubuntu: ['focal', 'jammy', 'noble', 'plucky', 'questing', 'resolute'],
-    debian: ['bookworm', 'trixie'],
-    windows: ['10', '11']
+  const ubuntuRelease = {
+    lucid: '10.04', maverick: '10.10', natty: '11.04', oneiric: '11.10', precise: '12.04', quantal: '12.10',
+    raring: '13.04', saucy: '13.10', trusty: '14.04', utopic: '14.10', vivid: '15.04', wily: '15.10',
+    xenial: '16.04', yakkety: '16.10', zesty: '17.04', artful: '17.10', bionic: '18.04', cosmic: '18.10',
+    disco: '19.04', eoan: '19.10', focal: '20.04', groovy: '20.10', hirsute: '21.04', impish: '21.10',
+    jammy: '22.04', kinetic: '22.10', lunar: '23.04', mantic: '23.10', noble: '24.04', oracular: '24.10',
+    plucky: '25.04', questing: '25.10', resolute: '26.04'
+  }
+  const debianRelease = {
+    squeeze: '6', wheezy: '7', jessie: '8', stretch: '9', buster: '10', bullseye: '11',
+    bookworm: '12', trixie: '13', forky: '14', sid: '不稳定'
   }
 
   function baseSuite(suite) {
     return String(suite || '').replace(/-(updates|security|backports|proposed)$/, '')
   }
 
-  function repoOf(url) {
+  function labelOf(code) {
+    const num = ubuntuRelease[code] || debianRelease[code]
+    return num ? code + '（' + num + '）' : code
+  }
+
+  function sortKey(code) {
+    if (code === 'sid') return -1
+    const text = ubuntuRelease[code] || debianRelease[code] || ''
+    const n = parseFloat(text)
+    return isFinite(n) ? n : 0
+  }
+
+  function repoKind(url) {
     const path = String(url || '')
-    if (path.includes('ubuntu-ports')) return 'ports'
-    if (path.includes('ubuntu-ppa')) return 'ppa'
-    if (path.includes('/ros')) return 'ros'
-    if (path.includes('ubuntu')) return 'ubuntu'
-    if (path.includes('debin') || path.includes('debian')) return 'debian'
+    if (path.indexOf('ubuntu-ports') >= 0) return 'ports'
+    if (path.indexOf('ubuntu-ppa') >= 0) return 'ppa'
+    if (path.indexOf('/ros') >= 0) return 'ros'
+    return 'archive'
+  }
+
+  function familyOf(code, url) {
+    if (ubuntuRelease[code]) return 'ubuntu'
+    if (debianRelease[code]) return 'debian'
+    const path = String(url || '')
+    if (path.indexOf('debin') >= 0 || path.indexOf('debian') >= 0) return 'debian'
+    if (path.indexOf('ubuntu') >= 0) return 'ubuntu'
     return 'other'
+  }
+
+  function pocketRank(suite) {
+    const code = baseSuite(suite)
+    if (suite === code) return 0
+    const pocket = suite.slice(code.length + 1)
+    const rank = { updates: 1, security: 2, backports: 3, proposed: 4 }
+    return rank[pocket] == null ? 9 : rank[pocket]
+  }
+
+  function groupVersions(suites) {
+    const map = {}
+    ;(suites || []).forEach(function (suite) {
+      if (!suite) return
+      const code = baseSuite(suite)
+      if (!map[code]) map[code] = []
+      if (map[code].indexOf(suite) < 0) map[code].push(suite)
+    })
+    return Object.keys(map).sort(function (a, b) {
+      return sortKey(b) - sortKey(a) || a.localeCompare(b)
+    }).map(function (code) {
+      const items = map[code].slice().sort(function (a, b) {
+        return pocketRank(a) - pocketRank(b) || a.localeCompare(b)
+      })
+      return { code: code, label: labelOf(code), suites: items }
+    })
+  }
+
+  function placeName(url) {
+    try {
+      const parts = new URL(url).pathname.split('/').filter(Boolean)
+      if (parts[parts.length - 1] === 'simple') parts.pop()
+      if (parts[parts.length - 1] === 'web') parts.pop()
+      if (parts.length) return parts[parts.length - 1]
+    } catch (e) { /* 地址不完整时用原文 */ }
+    return String(url || '')
+  }
+
+  function sections(sources) {
+    const list = sources || []
+    const apt = list.filter(function (src) {
+      return src && src.type === 'apt' && src.enabled !== false && src.publicUrl && src.suite
+    })
+    function aptSection(title, os, rows, mode) {
+      return {
+        title: title,
+        os: os,
+        env: 'apt',
+        mode: mode,
+        sources: rows,
+        versions: groupVersions(rows.map(function (src) { return src.suite }))
+      }
+    }
+    const out = []
+    const ubuntuRows = apt.filter(function (src) {
+      const kind = repoKind(src.publicUrl)
+      return kind !== 'ppa' && kind !== 'ros' && familyOf(baseSuite(src.suite), src.publicUrl) === 'ubuntu'
+    })
+    const debianRows = apt.filter(function (src) {
+      const kind = repoKind(src.publicUrl)
+      return kind !== 'ppa' && kind !== 'ros' && familyOf(baseSuite(src.suite), src.publicUrl) === 'debian'
+    })
+    const ppaRows = apt.filter(function (src) { return repoKind(src.publicUrl) === 'ppa' })
+    const rosRows = apt.filter(function (src) { return repoKind(src.publicUrl) === 'ros' })
+    if (ubuntuRows.length) out.push(aptSection('Ubuntu', 'ubuntu', ubuntuRows, 'os'))
+    if (debianRows.length) out.push(aptSection('Debian', 'debian', debianRows, 'os'))
+    if (ppaRows.length) out.push(aptSection('Ubuntu PPA', 'ubuntu', ppaRows, 'ppa'))
+    if (rosRows.length) out.push(aptSection('ROS', 'ubuntu', rosRows, 'ros'))
+
+    const byType = {}
+    list.forEach(function (src) {
+      if (!src || src.type === 'apt' || src.enabled === false || !src.publicUrl) return
+      if (!byType[src.type]) byType[src.type] = []
+      byType[src.type].push(src)
+    })
+    const titles = { pypi: 'Python', maven: 'Maven', conda: 'Conda', gradle: 'Gradle', jenkins: 'Jenkins' }
+    const envs = { pypi: 'python', maven: 'maven', conda: 'conda', gradle: 'gradle', jenkins: 'jenkins' }
+    ;['pypi', 'maven', 'conda', 'gradle', 'jenkins'].forEach(function (type) {
+      const rows = byType[type]
+      if (!rows || !rows.length) return
+      out.push({
+        title: titles[type],
+        env: envs[type],
+        items: rows.map(function (src) {
+          return { name: placeName(src.publicUrl), address: src.publicUrl, sources: [src] }
+        })
+      })
+    })
+    return out
   }
 
   function hostOf(url) {
@@ -34,34 +149,78 @@
   }
 
   function aptLines(rows, arch) {
-    const rank = { '': 0, updates: 1, security: 2, backports: 3, proposed: 4 }
     const sorted = rows.slice().sort(function (a, b) {
-      const as = String(a.suite || '')
-      const bs = String(b.suite || '')
-      const ak = as.includes('-') ? as.slice(as.indexOf('-') + 1) : ''
-      const bk = bs.includes('-') ? bs.slice(bs.indexOf('-') + 1) : ''
-      return (rank[ak] ?? 9) - (rank[bk] ?? 9)
+      return pocketRank(a.suite) - pocketRank(b.suite) || String(a.suite).localeCompare(String(b.suite))
     })
     return sorted.map(function (src) {
+      const comps = (src.components && src.components.length) ? src.components.join(' ') : 'main'
       return 'deb [arch=' + arch + ' signed-by=/etc/apt/keyrings/airgap-mirror.gpg] ' +
-        src.publicUrl + ' ' + src.suite + ' ' + src.components.join(' ')
+        src.publicUrl + ' ' + src.suite + ' ' + comps
     }).join('\n')
   }
 
-  function pickApt(sources, os, arch, version) {
-    const rows = sources.filter(function (src) {
-      return src.enabled && src.publicUrl && src.suite && src.components && src.components.length && baseSuite(src.suite) === version
+  function richest(rows) {
+    const count = {}
+    rows.forEach(function (src) { count[src.publicUrl] = (count[src.publicUrl] || 0) + 1 })
+    let best = rows[0].publicUrl
+    rows.forEach(function (src) {
+      if (count[src.publicUrl] > count[best]) best = src.publicUrl
     })
-    const kinds = {}
-    rows.forEach(function (src) { kinds[repoOf(src.publicUrl)] = true })
-    const kindNames = Object.keys(kinds)
-    if (kindNames.length === 1 && kindNames[0] !== 'ubuntu' && kindNames[0] !== 'ports' && kindNames[0] !== 'debian') return rows
-    if (os === 'debian') return rows.filter(function (src) { return repoOf(src.publicUrl) === 'debian' })
-    if (arch !== 'amd64') {
-      const ports = rows.filter(function (src) { return repoOf(src.publicUrl) === 'ports' })
-      if (ports.length) return ports
+    return best
+  }
+
+  function pickApt(sources, family, arch, version, mode) {
+    let rows = (sources || []).filter(function (src) {
+      return src && src.enabled !== false && src.publicUrl && src.suite && baseSuite(src.suite) === version
+    })
+    if (mode === 'ppa') rows = rows.filter(function (src) { return repoKind(src.publicUrl) === 'ppa' })
+    else if (mode === 'ros') rows = rows.filter(function (src) { return repoKind(src.publicUrl) === 'ros' })
+    else {
+      rows = rows.filter(function (src) {
+        const kind = repoKind(src.publicUrl)
+        if (kind === 'ppa' || kind === 'ros') return false
+        return familyOf(baseSuite(src.suite), src.publicUrl) === family
+      })
+      if (arch === 'amd64') {
+        const main = rows.filter(function (src) { return repoKind(src.publicUrl) !== 'ports' })
+        if (main.length) rows = main
+      } else {
+        const ports = rows.filter(function (src) { return repoKind(src.publicUrl) === 'ports' })
+        if (ports.length) rows = ports
+      }
     }
-    return rows.filter(function (src) { return repoOf(src.publicUrl) === 'ubuntu' })
+    if (!rows.length) {
+      const archName = arch === 'amd64' ? '64 位' : (arch === 'arm64' ? '64 位 ARM' : '32 位 ARM')
+      throw new Error('没有 ' + labelOf(version) + ' 的' + archName + '源')
+    }
+    const url = richest(rows)
+    return rows.filter(function (src) { return src.publicUrl === url })
+  }
+
+  function versionsFor(sources, family, mode) {
+    const seen = {}
+    ;(sources || []).forEach(function (src) {
+      if (!src || !src.suite || src.enabled === false) return
+      if (src.type && src.type !== 'apt') return
+      const kind = repoKind(src.publicUrl)
+      if (mode === 'ppa') { if (kind !== 'ppa') return }
+      else if (mode === 'ros') { if (kind !== 'ros') return }
+      else if (kind === 'ppa' || kind === 'ros') return
+      const code = baseSuite(src.suite)
+      if (family && familyOf(code, src.publicUrl) !== family && mode !== 'ppa' && mode !== 'ros') return
+      seen[code] = true
+    })
+    return Object.keys(seen).sort(function (a, b) { return sortKey(b) - sortKey(a) || a.localeCompare(b) })
+  }
+
+  function inferMode(sources) {
+    const kinds = {}
+    ;(sources || []).forEach(function (src) {
+      if (src && src.publicUrl && (!src.type || src.type === 'apt')) kinds[repoKind(src.publicUrl)] = true
+    })
+    const names = Object.keys(kinds)
+    if (names.length === 1 && (names[0] === 'ppa' || names[0] === 'ros')) return names[0]
+    return 'os'
   }
 
   function aptScript(rows, arch, key, windows) {
@@ -151,15 +310,15 @@
     const env = choice.env
     if (env === 'apt') {
       if (!key || key.indexOf('BEGIN PGP PUBLIC KEY BLOCK') < 0) throw new Error('服务器上还没有 APT 公钥')
-      const rows = pickApt(sources, choice.os, choice.arch, choice.version)
-      if (!rows.length) throw new Error('没有 ' + choice.version + ' / ' + choice.arch + ' 的 APT 源')
+      const family = choice.family || (choice.os === 'debian' ? 'debian' : 'ubuntu')
+      const rows = pickApt(sources, family, choice.arch, choice.version, choice.mode || 'os')
       const windows = choice.os === 'windows'
-      return { name: 'airgap-' + choice.os + '-' + choice.version + '-' + choice.arch + '-apt.sh', text: aptScript(rows, choice.arch, key, windows) }
+      return { name: 'airgap-' + family + '-' + choice.version + '-' + choice.arch + '-apt.sh', text: aptScript(rows, choice.arch, key, windows) }
     }
     const kinds = { python: ['pypi', '没有可用的 Python 源'], maven: ['maven', '没有可用的 Maven 源'], conda: ['conda', '没有可用的 Conda 源'], gradle: ['gradle', '没有可用的 Gradle 源'], jenkins: ['jenkins', '没有可用的 Jenkins 源'] }
     const kind = kinds[env]
     if (!kind) throw new Error('请选择要配置的软件')
-    const hit = sources.find(function (src) { return src.enabled && src.type === kind[0] && src.publicUrl })
+    const hit = (sources || []).find(function (src) { return src && src.enabled !== false && src.type === kind[0] && src.publicUrl })
     if (!hit) throw new Error(kind[1])
     const windows = choice.os === 'windows'
     if (env === 'python') return { name: windows ? 'airgap-pip.ps1' : 'airgap-pip.sh', text: pypiScript(hit, windows) }
@@ -169,32 +328,42 @@
     return { name: windows ? 'airgap-jenkins.ps1' : 'airgap-jenkins.sh', text: jenkinsScript(hit, windows) }
   }
 
-  function scoped(sources, focus, env) {
-    if (!focus) return sources
-    const wanted = { apt: 'apt', python: 'pypi', maven: 'maven', conda: 'conda', gradle: 'gradle', jenkins: 'jenkins' }[env]
-    const sameType = focus.type === wanted
-    if (!sameType) return sources
-    if (env !== 'apt') return sources.filter(function (src) { return src.publicUrl === focus.publicUrl })
-    return sources.filter(function (src) { return src.publicUrl === focus.publicUrl })
-  }
-
   function ensureDialog() {
-    if (document.querySelector('#scriptDialog')) return
+    if (typeof document === 'undefined' || document.querySelector('#scriptDialog')) return
     const style = document.createElement('style')
-    style.textContent = '#scriptDialog{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:20}#scriptDialog form{background:var(--card,#fff);color:var(--text,#111);border:1px solid var(--line,#ccc);padding:20px;border-radius:12px;min-width:280px;display:grid;gap:10px}#scriptDialog label{display:grid;gap:4px;font-size:14px}#scriptDialog select{font:inherit;padding:8px}#scriptDialog.hidden{display:none}'
+    style.textContent = '#scriptDialog{position:fixed;inset:0;background:rgba(28,25,23,.35);display:flex;align-items:center;justify-content:center;z-index:30}#scriptDialog form{background:#fff;color:#1c1917;padding:18px;border-radius:6px;width:min(360px,calc(100% - 32px));display:grid;gap:12px;font-family:"Segoe UI","Microsoft YaHei",sans-serif}#scriptDialog h2{margin:0;font-size:18px}#scriptDialog label{display:grid;gap:4px;font-size:13px}#scriptDialog label[hidden]{display:none}#scriptDialog select{font:inherit;padding:8px;border:1px solid #d6d3d1;background:#fff;color:#1c1917}#scriptDialog .hint{min-height:1.2em;margin:0;color:#b91c1c;font-size:13px}#scriptDialog.hidden{display:none}#scriptDialog button{font:inherit;padding:7px 12px;border:1px solid #1c1917;background:#fff;cursor:pointer}#scriptDialog button.primary{background:#1c1917;color:#fff}'
     document.head.appendChild(style)
     const box = document.createElement('div')
     box.id = 'scriptDialog'
     box.className = 'hidden'
-    box.innerHTML = '<form><h2>下载配置脚本</h2><label>电脑系统<select name="os"><option value="ubuntu">Ubuntu</option><option value="debian">Debian</option><option value="windows">Windows</option></select></label><label>处理器<select name="arch"><option value="amd64">64 位 Intel/AMD</option><option value="arm64">64 位 ARM</option><option value="armhf">32 位 ARM</option></select></label><label>系统版本<select name="version"></select></label><label>要配置的软件<select name="env"><option value="apt">Ubuntu / Debian 软件源</option><option value="python">Python（pip）</option><option value="maven">Maven</option><option value="conda">Conda</option><option value="gradle">Gradle</option><option value="jenkins">Jenkins 插件</option></select></label><p class="hint"></p><div><button type="submit" class="primary">下载</button> <button type="button" data-close>关闭</button></div></form>'
+    box.innerHTML = '<form><h2>下载配置脚本</h2><label>系统<select name="os"></select></label><label>架构<select name="arch"><option value="amd64">64 位 Intel/AMD</option><option value="arm64">64 位 ARM</option><option value="armhf">32 位 ARM</option></select></label><label>版本<select name="version"></select></label><label>软件<select name="env"><option value="apt">系统软件源</option><option value="python">Python</option><option value="maven">Maven</option><option value="conda">Conda</option><option value="gradle">Gradle</option><option value="jenkins">Jenkins</option></select></label><p class="hint"></p><div><button type="submit" class="primary">下载</button> <button type="button" data-close>关闭</button></div></form>'
     document.body.appendChild(box)
   }
 
-  function fillVersions(select, os, preferred) {
-    const list = (versions[os] || []).slice()
-    if (preferred && list.indexOf(preferred) < 0) list.unshift(preferred)
-    select.innerHTML = list.map(function (item) { return '<option value="' + item + '">' + item + '</option>' }).join('')
-    if (preferred && list.indexOf(preferred) >= 0) select.value = preferred
+  function fillOs(select, env, family) {
+    let options
+    if (env === 'apt') {
+      if (family === 'debian') options = [['debian', 'Debian'], ['windows', 'Windows（子系统）']]
+      else if (family === 'ubuntu') options = [['ubuntu', 'Ubuntu'], ['windows', 'Windows（子系统）']]
+      else options = [['ubuntu', 'Ubuntu'], ['debian', 'Debian'], ['windows', 'Windows（子系统）']]
+    } else {
+      options = [['ubuntu', 'Linux'], ['windows', 'Windows']]
+    }
+    const current = select.value
+    select.innerHTML = options.map(function (item) { return '<option value="' + item[0] + '">' + item[1] + '</option>' }).join('')
+    if (current && options.some(function (item) { return item[0] === current })) select.value = current
+  }
+
+  function fillVersions(select, sources, family, mode) {
+    const list = versionsFor(sources, family, mode)
+    select.innerHTML = list.map(function (code) { return '<option value="' + code + '">' + labelOf(code) + '</option>' }).join('')
+    return list
+  }
+
+  function showLabel(form, name, visible) {
+    const el = form.elements[name]
+    const label = el && el.closest ? el.closest('label') : null
+    if (label) label.hidden = !visible
   }
 
   function open(options) {
@@ -202,24 +371,56 @@
     const dialog = document.querySelector('#scriptDialog')
     const form = dialog.querySelector('form')
     const hint = dialog.querySelector('.hint')
-    const focus = options.focus || null
+    const opts = options || {}
+    const sources = opts.sources || []
+    const mode = opts.mode || inferMode(sources)
+    const env = form.elements.env
     const os = form.elements.os
     const version = form.elements.version
-    const env = form.elements.env
     const envByType = { pypi: 'python', maven: 'maven', conda: 'conda', gradle: 'gradle', jenkins: 'jenkins' }
-    env.value = (focus && envByType[focus.type]) || 'apt'
-    const preferred = focus && focus.suite ? baseSuite(focus.suite) : ''
-    if (preferred && versions.debian.indexOf(preferred) >= 0) os.value = 'debian'
-    else if (focus && focus.type === 'apt' && repoOf(focus.publicUrl) === 'debian') os.value = 'debian'
-    else if (os.value === 'windows' && env.value === 'apt') os.value = 'ubuntu'
-    fillVersions(version, os.value, preferred)
-    hint.textContent = '下载后运行这一个脚本即可。选 bookworm 时，会同时写入 bookworm、bookworm-updates、bookworm-backports 这些同目录下的版本，并装上签名钥匙。Python、Maven、Conda、Gradle、Jenkins 会把软件改成使用这台内网服务器。'
-    os.onchange = function () { fillVersions(version, os.value, preferred) }
+    const focus = opts.focus || null
+    env.value = opts.env || (focus && envByType[focus.type]) || 'apt'
+    let family = opts.os === 'debian' ? 'debian' : (opts.os === 'ubuntu' ? 'ubuntu' : '')
+    if (family !== 'ubuntu' && family !== 'debian') family = ''
+    const focusFamily = focus && focus.suite ? familyOf(baseSuite(focus.suite), focus.publicUrl) : ''
+    fillOs(os, env.value, family)
+    if (opts.os === 'windows') os.value = 'windows'
+    else if (family === 'debian' || (!family && focusFamily === 'debian')) os.value = 'debian'
+    else if (env.value === 'apt') os.value = 'ubuntu'
+    function activeFamily() {
+      if (os.value === 'debian') return 'debian'
+      if (family === 'debian' || family === 'ubuntu') return os.value === 'windows' ? family : (os.value === 'debian' ? 'debian' : family)
+      return os.value === 'debian' ? 'debian' : 'ubuntu'
+    }
+    function refreshVersions() {
+      const list = fillVersions(version, sources, activeFamily(), mode)
+      if (focus && focus.suite && list.indexOf(baseSuite(focus.suite)) >= 0) version.value = baseSuite(focus.suite)
+    }
+    showLabel(form, 'env', !opts.env)
+    showLabel(form, 'arch', env.value === 'apt')
+    showLabel(form, 'version', env.value === 'apt')
+    hint.textContent = ''
+    refreshVersions()
+    os.onchange = function () { hint.textContent = ''; refreshVersions() }
+    env.onchange = function () {
+      fillOs(os, env.value, family)
+      showLabel(form, 'arch', env.value === 'apt')
+      showLabel(form, 'version', env.value === 'apt')
+      hint.textContent = ''
+      if (env.value === 'apt') refreshVersions()
+    }
     form.onsubmit = function (event) {
       event.preventDefault()
       try {
-        const choice = { os: os.value, arch: form.elements.arch.value, version: version.value, env: env.value }
-        const file = build(choice, scoped(options.sources || [], focus, choice.env), options.key || '')
+        const choice = {
+          os: os.value,
+          arch: form.elements.arch.value,
+          version: version.value,
+          env: env.value,
+          family: env.value === 'apt' ? activeFamily() : '',
+          mode: mode
+        }
+        const file = build(choice, sources, opts.key || '')
         const blob = new Blob([file.text], { type: 'text/plain;charset=utf-8' })
         const link = document.createElement('a')
         link.href = URL.createObjectURL(blob)
@@ -235,5 +436,16 @@
     dialog.classList.remove('hidden')
   }
 
-  window.AirgapSetup = { open: open }
+  const api = {
+    open: open,
+    sections: sections,
+    groupVersions: groupVersions,
+    labelOf: labelOf,
+    baseSuite: baseSuite,
+    familyOf: familyOf,
+    pickApt: pickApt,
+    build: build
+  }
+  if (typeof window !== 'undefined') window.AirgapSetup = api
+  if (typeof module !== 'undefined' && module.exports) module.exports = api
 })()
