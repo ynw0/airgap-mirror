@@ -63,11 +63,17 @@ func TestScanClassifiesRepositoryLayouts(t *testing.T) {
 	if !foundROS || !foundPPA || !foundMaven {
 		t.Fatalf("creatable = %+v", got.Creatable)
 	}
-	unsupported := map[string]string{}
-	for _, item := range got.Unsupported {
-		unsupported[item.Kind] = item.Path
+	found := map[string]Candidate{}
+	for _, item := range got.Creatable {
+		found[item.Kind] = item
 	}
-	if unsupported["jenkins"] != filepath.Join(root, "jenkins") || unsupported["anaconda"] != filepath.Join(root, "anaconda") || unsupported["gradle"] != filepath.Join(root, "gradle") {
+	if found["conda"].Type != "conda" || found["conda"].Provider != "conda" || len(found["conda"].Channels) != 1 || found["conda"].Channels[0] != "pkgs/main" {
+		t.Fatalf("conda = %+v", found["conda"])
+	}
+	if found["gradle"].Type != "gradle" || found["jenkins"].Entry != "updates/current/update-center.json" {
+		t.Fatalf("gradle=%+v jenkins=%+v", found["gradle"], found["jenkins"])
+	}
+	if len(got.Unsupported) != 0 {
 		t.Fatalf("unsupported = %+v", got.Unsupported)
 	}
 	if len(got.Unrecognized) != 1 || got.Unrecognized[0].Path != filepath.Join(root, "notes") {

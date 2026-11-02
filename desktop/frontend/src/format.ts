@@ -18,16 +18,16 @@ const statusLabels: Record<string, string> = {
 }
 
 const cursorKindLabels: Record<string, string> = {
-  'apt-subset-v1': 'APT 子集',
-  'pypi-subset-v1': 'PyPI 子集',
-  'npm-update-seq': 'npm 序号',
-  'maven-index-sha256': 'Maven 索引',
-  'maven-central-dependency-set': 'Maven 依赖集',
+  'apt-subset-v1': '软件源版本',
+  'pypi-subset-v1': 'Python 版本',
+  'npm-update-seq': 'npm 版本',
+  'maven-index-sha256': 'Maven 版本',
+  'maven-central-dependency-set': 'Maven 依赖',
 }
 
 const jobKindLabels: Record<string, string> = {
-  INVENTORY: '清点',
-  GC: '回收',
+  INVENTORY: '统计文件',
+  GC: '清理没用的文件',
 }
 
 const transferKindLabels: Record<string, string> = {
@@ -37,10 +37,13 @@ const transferKindLabels: Record<string, string> = {
 }
 
 const sourceTypeLabels: Record<string, string> = {
-  apt: 'APT',
-  pypi: 'PyPI',
+  apt: 'Ubuntu / Debian',
+  pypi: 'Python',
   npm: 'npm',
   maven: 'Maven',
+  conda: 'Conda',
+  gradle: 'Gradle',
+  jenkins: 'Jenkins',
 }
 
 const providerLabels: Record<string, string> = {

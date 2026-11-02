@@ -61,12 +61,12 @@
     <section id="app" hidden>
       <section class="card">
         <h2>已登记的源</h2>
-        <p>系统已经记住的源。下载配置脚本后在要装软件的电脑上运行。清点在后台进行，完成后会通知。</p>
+        <p>这里是服务器已经记住的软件源。点「下载配置脚本」，在要装软件的电脑上运行。点「统计文件」会在后台数磁盘上的文件，数完会通知你。</p>
         <div id="sources"></div>
       </section>
       <section class="card">
         <h2>扫描磁盘上已有的仓库</h2>
-        <p>先填别的电脑访问这台服务器用的网站地址，再扫描。点「登记」只是记到上面的列表，不下载、不删除软件包。APT 用本机钥匙签名；Python 和 Maven 保持磁盘上的原文件。</p>
+        <p>先填写别的电脑访问这台服务器时用的网址，再扫描磁盘。点「登记」只是把目录记下来，不下载，也不删除里面的文件。Ubuntu 和 Debian 可以改用本机钥匙签名。Python、Maven、Conda、Gradle、Jenkins 都直接用磁盘上现成的文件。</p>
         <div class="row">
           <label>网站地址<input id="site" value="http://mirror.costar.com"></label>
           <label>磁盘目录<input id="path" value="/mnt/disk1"></label>
@@ -173,7 +173,7 @@
     let aptKey = ''
     function setupSource(src) {
       const cfg = src.config || {}
-      return { id: src.id, name: src.name, type: src.type, enabled: src.enabled, publicUrl: src.publicUrl, suite: cfg.suite || '', components: cfg.components || [] }
+      return { id: src.id, name: src.name, type: src.type, enabled: src.enabled, publicUrl: src.publicUrl, suite: cfg.suite || '', components: cfg.components || [], channels: cfg.channels || [], entry: cfg.entry || '' }
     }
     function loadWatched() {
       try { return new Map(JSON.parse(sessionStorage.getItem('inv') || '[]')) } catch { return new Map() }
@@ -187,7 +187,7 @@
         const watched = loadWatched()
         watched.set(job.id, name)
         saveWatched(watched)
-        say(name + ' 已在后台清点，完成后会通知。大仓库会花很长时间。')
+        say(name + ' 已经开始统计磁盘上的文件，统计完会通知你。文件很多时要等很久。')
         if (window.Notification && Notification.permission === 'default') Notification.requestPermission()
       } catch (e) { say(e.message, true) }
     }
@@ -200,10 +200,10 @@
           if (job.status !== 'COMPLETED' && job.status !== 'FAILED' && job.status !== 'CANCELLED') continue
           watched.delete(id)
           const text = job.status === 'COMPLETED'
-            ? name + ' 清点完成，' + (job.scannedObjects || 0) + ' 个文件'
-            : name + (job.status === 'FAILED' ? ' 清点失败' : ' 清点已取消') + (job.errorText ? '：' + job.errorText : '')
+            ? name + ' 统计完成，一共 ' + (job.scannedObjects || 0) + ' 个文件'
+            : name + (job.status === 'FAILED' ? ' 统计失败' : ' 统计已取消') + (job.errorText ? '：' + job.errorText : '')
           say(text, job.status === 'FAILED')
-          if (window.Notification && Notification.permission === 'granted') new Notification('清点', { body: text })
+          if (window.Notification && Notification.permission === 'granted') new Notification('统计文件', { body: text })
         } catch (e) { /* 下一轮再查 */ }
       }
       saveWatched(watched)
@@ -224,10 +224,10 @@
           } else if (src.type === 'pypi') {
             const index = String(src.publicUrl || '').endsWith('/simple') ? src.publicUrl : src.publicUrl + '/simple'
             command = 'pip install --index-url ' + index + ' --trusted-host ' + location.hostname
-          } else if (src.type === 'maven') {
+          } else if (src.type === 'maven' || src.type === 'conda' || src.type === 'gradle' || src.type === 'jenkins') {
             command = src.publicUrl
           }
-          return '<div class="repo"><strong>' + escapeHtml(src.name) + '</strong><div class="path">' + escapeHtml(src.rootPath || '') + '</div><pre>' + escapeHtml(command) + '</pre><button type="button" data-script="' + escapeHtml(src.id) + '">下载配置脚本</button> <button type="button" data-inv="' + escapeHtml(src.id) + '">后台清点</button> <button type="button" data-del="' + escapeHtml(src.id) + '">删除登记</button></div>'
+          return '<div class="repo"><strong>' + escapeHtml(src.name) + '</strong><div class="path">' + escapeHtml(src.rootPath || '') + '</div><pre>' + escapeHtml(command) + '</pre><button type="button" data-script="' + escapeHtml(src.id) + '">下载配置脚本</button> <button type="button" data-inv="' + escapeHtml(src.id) + '">统计文件</button> <button type="button" data-del="' + escapeHtml(src.id) + '">删除登记</button></div>'
         }).join('')
         host.querySelectorAll('[data-script]').forEach(btn => btn.onclick = () => {
           if (!window.AirgapSetup) { say('配置脚本组件没加载出来。', true); return }
@@ -275,7 +275,7 @@
         if (kind === 'apt') {
           const lines = ready.map(item => aptLines(site, item)).join('\n')
           const id = remember(lines)
-          html += '<div class="repo"><strong>' + escapeHtml(title) + '</strong> · ' + ready.length + ' 个套件<div class="path">' + escapeHtml(path) + '</div><p>登记后出现在上面的列表。签名只改 InRelease，软件包仍用磁盘上现成的。上游先记成这台服务器。</p><button type="button" class="primary" data-register="' + escapeHtml(path) + '"' + (pending === 0 ? ' disabled' : '') + '>' + registerLabel + '</button> <button type="button" data-resign="' + escapeHtml(path) + '">用本机钥匙重新签名</button> <button type="button" data-copy="' + id + '">复制全部 apt 配置</button><details><summary>查看套件</summary><pre>' + escapeHtml(lines) + '</pre></details></div>'
+          html += '<div class="repo"><strong>' + escapeHtml(title) + '</strong> · ' + ready.length + ' 个系统版本<div class="path">' + escapeHtml(path) + '</div><p>登记后出现在上面的列表。重新签名只改索引文件，软件包还是磁盘上原来的那些。</p><button type="button" class="primary" data-register="' + escapeHtml(path) + '"' + (pending === 0 ? ' disabled' : '') + '>' + registerLabel + '</button> <button type="button" data-resign="' + escapeHtml(path) + '">用本机钥匙重新签名</button> <button type="button" data-copy="' + id + '">复制软件源地址</button><details><summary>查看各个版本</summary><pre>' + escapeHtml(lines) + '</pre></details></div>'
         } else {
           html += '<div class="repo"><strong>' + escapeHtml(title) + '</strong><div class="path">' + escapeHtml(path) + '</div><p>' + escapeHtml(items[0].detail || '') + ' 登记后不重新下载。</p><button type="button" class="primary" data-register="' + escapeHtml(path) + '"' + (pending === 0 ? ' disabled' : '') + '>' + registerLabel + '</button></div>'
         }
@@ -351,19 +351,25 @@
             knownKeys.add(sourceKey(path, ''))
             created++
           }
-        } else if (kind === 'maven') {
+        } else if (kind === 'maven' || kind === 'conda' || kind === 'gradle' || kind === 'jenkins') {
           if (knownKeys.has(sourceKey(path, ''))) skipped++
           else {
-            const publicUrl = publicUrlFor(path, 'maven')
+            const publicUrl = publicUrlFor(path, kind)
+            const spec = {
+              maven: { type: 'maven', provider: 'maven-generic', config: { indexUrl: publicUrl, inventoryMode: 'filesystem' } },
+              conda: { type: 'conda', provider: 'conda', config: { inventoryMode: 'filesystem', channels: items[0].channels || [] } },
+              gradle: { type: 'gradle', provider: 'gradle', config: { inventoryMode: 'filesystem' } },
+              jenkins: { type: 'jenkins', provider: 'jenkins', config: { inventoryMode: 'filesystem', entry: items[0].entry || '' } }
+            }[kind]
             await api('POST', 'api/v1/sources', {
               name: titleOf(path),
-              type: 'maven',
-              provider: 'maven-generic',
+              type: spec.type,
+              provider: spec.provider,
               upstreamUrl: publicUrl,
               rootPath: path,
               publicUrl: publicUrl,
               enabled: true,
-              config: { indexUrl: publicUrl, inventoryMode: 'filesystem' }
+              config: spec.config
             })
             knownKeys.add(sourceKey(path, ''))
             created++

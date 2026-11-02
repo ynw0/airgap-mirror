@@ -41,6 +41,8 @@ type Candidate struct {
 	Architectures []string `json:"architectures,omitempty"`
 	Components    []string `json:"components,omitempty"`
 	IncludeSource bool     `json:"includeSource"`
+	Channels      []string `json:"channels,omitempty"`
+	Entry         string   `json:"entry,omitempty"`
 }
 
 type budget struct {
@@ -162,31 +164,39 @@ func classify(dir string, b *budget) []Candidate {
 			Provider: "pypi",
 		}}
 	}
-	if jenkinsRepo(dir) {
+	if entry := jenkinsEntry(dir); entry != "" {
 		b.hits++
 		return []Candidate{{
-			Path:   dir,
-			Kind:   "jenkins",
-			Name:   filepath.Base(dir),
-			Detail: "Jenkins 更新中心，没有对应适配器",
+			Path:     dir,
+			Kind:     "jenkins",
+			Name:     filepath.Base(dir),
+			Detail:   "Jenkins 插件更新目录，里面有 update-center.json。",
+			Type:     "jenkins",
+			Provider: "jenkins",
+			Entry:    entry,
 		}}
 	}
 	if gradleRepo(dir) {
 		b.hits++
 		return []Candidate{{
-			Path:   dir,
-			Kind:   "gradle",
-			Name:   filepath.Base(dir),
-			Detail: "Gradle 发行包目录，没有对应适配器",
+			Path:     dir,
+			Kind:     "gradle",
+			Name:     filepath.Base(dir),
+			Detail:   "Gradle 安装包目录，里面有 gradle 的 zip。",
+			Type:     "gradle",
+			Provider: "gradle",
 		}}
 	}
 	if condaRepo(dir) {
 		b.hits++
 		return []Candidate{{
-			Path:   dir,
-			Kind:   "anaconda",
-			Name:   filepath.Base(dir),
-			Detail: "Conda 仓库，没有对应适配器",
+			Path:     dir,
+			Kind:     "conda",
+			Name:     filepath.Base(dir),
+			Detail:   "Conda 软件目录，里面有 repodata.json。",
+			Type:     "conda",
+			Provider: "conda",
+			Channels: condaChannels(dir),
 		}}
 	}
 	if mavenRepo(dir) {
@@ -355,19 +365,19 @@ func suiteHasSources(suiteDir string, components []string) bool {
 	return false
 }
 
-func jenkinsRepo(dir string) bool {
+func jenkinsEntry(dir string) string {
 	for _, rel := range []string{
 		"update-center.json",
-		"update-center.actual.json",
 		filepath.Join("updates", "update-center.json"),
 		filepath.Join("updates", "current", "update-center.json"),
+		"update-center.actual.json",
 		filepath.Join("updates", "current", "update-center.actual.json"),
 	} {
 		if isRealFile(filepath.Join(dir, rel)) {
-			return true
+			return filepath.ToSlash(rel)
 		}
 	}
-	return false
+	return ""
 }
 
 func gradleRepo(dir string) bool {
@@ -388,6 +398,42 @@ func dirHasGradleZip(dir string) bool {
 		}
 		name := strings.ToLower(entry.Name())
 		if strings.HasSuffix(name, ".zip") && strings.Contains(name, "gradle") {
+			return true
+		}
+	}
+	return false
+}
+
+func condaChannels(root string) []string {
+	var out []string
+	if condaPlatform(root) {
+		out = append(out, ".")
+	}
+	for _, parent := range []string{"pkgs", "cloud"} {
+		entries, err := os.ReadDir(filepath.Join(root, parent))
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+			rel := parent + "/" + entry.Name()
+			if condaPlatform(filepath.Join(root, rel)) {
+				out = append(out, rel)
+			}
+		}
+	}
+	return out
+}
+
+func condaPlatform(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && isRealFile(filepath.Join(dir, entry.Name(), "repodata.json")) {
 			return true
 		}
 	}

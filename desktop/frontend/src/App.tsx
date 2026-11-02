@@ -24,10 +24,10 @@ function InventoryNotice({ connected }: { connected: boolean }) {
           job.status = fresh.status
           if (fresh.status !== 'COMPLETED' && fresh.status !== 'FAILED' && fresh.status !== 'CANCELLED') continue
           const text = fresh.status === 'COMPLETED'
-            ? `${job.name} 清点完成，${fresh.scannedObjects} 个文件`
-            : `${job.name} 清点${fresh.status === 'FAILED' ? '失败' : '已取消'}${fresh.errorText ? '：' + fresh.errorText : ''}`
+            ? `${job.name} 统计完成，一共 ${fresh.scannedObjects} 个文件`
+            : `${job.name} 统计${fresh.status === 'FAILED' ? '失败' : '已取消'}${fresh.errorText ? '：' + fresh.errorText : ''}`
           if (!stopped) setNote(text)
-          if (typeof Notification !== 'undefined' && Notification.permission === 'granted') new Notification('清点', { body: text })
+          if (typeof Notification !== 'undefined' && Notification.permission === 'granted') new Notification('统计文件', { body: text })
         } catch { /* 任务查询失败时下一轮再试 */ }
       }
       saveWatched(jobs)
@@ -56,20 +56,20 @@ export default function App() {
     setCapsules(value ?? [])
   }
 
-  if (fatal) return <main className="fatal-screen"><div className="fatal-card"><h1>隔网镜像</h1><p>桌面工作区初始化失败。</p><pre>{fatal}</pre></div></main>
+  if (fatal) return <main className="fatal-screen"><div className="fatal-card"><h1>隔网镜像</h1><p>这台电脑上的程序没有准备好。</p><pre>{fatal}</pre></div></main>
 
   return <div className="shell">
     <aside className="sidebar">
-      <div className="brand"><div className="brand-mark">AM</div><div><strong>隔网镜像</strong><small>离线软件源同步</small></div></div>
+      <div className="brand"><div className="brand-mark">AM</div><div><strong>隔网镜像</strong><small>把软件源放到内网</small></div></div>
       <nav>
-        <button className={tab === 'sources' ? 'active' : ''} onClick={() => setTab('sources')}><span>01</span><div>源状态<small>内网连接 / 状态胶囊</small></div></button>
-        <button className={tab === 'sync' ? 'active' : ''} onClick={() => setTab('sync')}><span>02</span><div>互联网同步<small>分析 / 下载</small></div></button>
-        <button className={tab === 'server' ? 'active' : ''} onClick={() => setTab('server')}><span>03</span><div>服务器更新<small>上传 / 发布</small></div></button>
+        <button className={tab === 'sources' ? 'active' : ''} onClick={() => setTab('sources')}><span>01</span><div>服务器上的软件源<small>连接服务器，查看已有软件</small></div></button>
+        <button className={tab === 'sync' ? 'active' : ''} onClick={() => setTab('sync')}><span>02</span><div>从网上下载<small>算好要下的文件，下到硬盘</small></div></button>
+        <button className={tab === 'server' ? 'active' : ''} onClick={() => setTab('server')}><span>03</span><div>传回服务器<small>把硬盘里的文件传回去</small></div></button>
       </nav>
       <div className="sidebar-status">
-        <div><span className={`dot ${overview?.connected ? 'ok' : ''}`} />{overview?.connected ? '内网代理已连接' : '内网代理未连接'}</div>
-        <small>工作目录</small><code>{bootstrap?.workspaceRoot ? shortID(bootstrap.workspaceRoot) : '初始化中…'}</code>
-        <small>{capsules.length} 个状态胶囊</small>
+        <div><span className={`dot ${overview?.connected ? 'ok' : ''}`} />{overview?.connected ? '已经连上服务器' : '还没连接服务器'}</div>
+        <small>这台电脑的工作文件夹</small><code>{bootstrap?.workspaceRoot ? shortID(bootstrap.workspaceRoot) : '正在准备…'}</code>
+        <small>{capsules.length} 份源清单</small>
       </div>
     </aside>
     <main className="content">

@@ -101,6 +101,52 @@
     return "#!/bin/sh\nset -eu\nmkdir -p \"$HOME/.m2\"\ncat > \"$HOME/.m2/settings.xml\" <<'EOF'\n" + xml + "EOF\necho 'Maven 已改用内网源'\n"
   }
 
+  function condaChannels(src) {
+    const base = String(src.publicUrl || '').replace(/\/$/, '')
+    const rows = src.channels && src.channels.length ? src.channels : ['.']
+    return rows.map(function (item) {
+      if (!item || item === '.') return base
+      return base + '/' + String(item).replace(/^\/+|\/+$/g, '')
+    })
+  }
+
+  function condaScript(src, windows) {
+    const lines = condaChannels(src).map(function (item) { return '  - ' + item }).join('\n')
+    const body = "channels:\n" + lines + "\nshow_channel_urls: true\n"
+    if (windows) {
+      return "$dest = Join-Path $env:USERPROFILE '.condarc'\n@'\n" + body + "'@ | Set-Content -Encoding utf8 $dest\nWrite-Output 'conda 已改用内网源'\n"
+    }
+    return "#!/bin/sh\nset -eu\ncat > \"$HOME/.condarc\" <<'EOF'\n" + body + "EOF\necho 'conda 已改用内网源'\n"
+  }
+
+  function gradleScript(src, windows) {
+    const prop = (String(src.publicUrl || '').replace(/\/$/, '') + '/distributions/').replace(/:/g, '\\:')
+    if (windows) {
+      return "$file = Join-Path (Get-Location) 'gradle\\wrapper\\gradle-wrapper.properties'\n" +
+        "if (-not (Test-Path $file)) { Write-Error '请在 Gradle 工程目录里运行。当前目录没有 gradle\\wrapper\\gradle-wrapper.properties'; exit 1 }\n" +
+        "$text = Get-Content -Raw $file\n" +
+        "$text = $text.Replace('https\\://services.gradle.org/distributions/', '" + prop + "')\n" +
+        "$text = $text.Replace('http\\://services.gradle.org/distributions/', '" + prop + "')\n" +
+        "Set-Content -Encoding ascii -NoNewline $file $text\n" +
+        "Write-Output '这个工程的 Gradle 安装包已改到内网'\n"
+    }
+    return "#!/bin/sh\nset -eu\nfile=gradle/wrapper/gradle-wrapper.properties\n" +
+      "if [ ! -f \"$file\" ]; then echo '请在 Gradle 工程目录里运行。当前目录没有 gradle/wrapper/gradle-wrapper.properties'; exit 1; fi\n" +
+      "sed -i 's#https\\\\://services.gradle.org/distributions/#" + prop + "#; s#http\\\\://services.gradle.org/distributions/#" + prop + "#' \"$file\"\n" +
+      "echo '这个工程的 Gradle 安装包已改到内网'\n"
+  }
+
+  function jenkinsScript(src, windows) {
+    const base = String(src.publicUrl || '').replace(/\/$/, '')
+    const entry = src.entry ? String(src.entry).replace(/^\/+/, '') : 'update-center.json'
+    const url = base + '/' + entry
+    const xml = "<?xml version='1.1' encoding='UTF-8'?>\n<sites>\n  <site>\n    <id>default</id>\n    <url>" + url + "</url>\n  </site>\n</sites>\n"
+    if (windows) {
+      return "$dest = Join-Path $env:USERPROFILE '.jenkins\\hudson.model.UpdateCenter.xml'\nNew-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null\n@'\n" + xml + "'@ | Set-Content -Encoding utf8 $dest\nWrite-Output 'Jenkins 插件更新地址已改到内网。请重启 Jenkins。'\n"
+    }
+    return "#!/bin/sh\nset -eu\nmkdir -p \"$HOME/.jenkins\"\ncat > \"$HOME/.jenkins/hudson.model.UpdateCenter.xml\" <<'EOF'\n" + xml + "EOF\necho 'Jenkins 插件更新地址已改到内网。请重启 Jenkins。'\n"
+  }
+
   function build(choice, sources, key) {
     const env = choice.env
     if (env === 'apt') {
@@ -110,17 +156,23 @@
       const windows = choice.os === 'windows'
       return { name: 'airgap-' + choice.os + '-' + choice.version + '-' + choice.arch + '-apt.sh', text: aptScript(rows, choice.arch, key, windows) }
     }
-    const type = env === 'python' ? 'pypi' : 'maven'
-    const hit = sources.find(function (src) { return src.enabled && src.type === type && src.publicUrl })
-    if (!hit) throw new Error(env === 'python' ? '没有可用的 Python 源' : '没有可用的 Maven 源')
+    const kinds = { python: ['pypi', '没有可用的 Python 源'], maven: ['maven', '没有可用的 Maven 源'], conda: ['conda', '没有可用的 Conda 源'], gradle: ['gradle', '没有可用的 Gradle 源'], jenkins: ['jenkins', '没有可用的 Jenkins 源'] }
+    const kind = kinds[env]
+    if (!kind) throw new Error('请选择要配置的软件')
+    const hit = sources.find(function (src) { return src.enabled && src.type === kind[0] && src.publicUrl })
+    if (!hit) throw new Error(kind[1])
     const windows = choice.os === 'windows'
     if (env === 'python') return { name: windows ? 'airgap-pip.ps1' : 'airgap-pip.sh', text: pypiScript(hit, windows) }
-    return { name: windows ? 'airgap-maven.ps1' : 'airgap-maven.sh', text: mavenScript(hit, windows) }
+    if (env === 'maven') return { name: windows ? 'airgap-maven.ps1' : 'airgap-maven.sh', text: mavenScript(hit, windows) }
+    if (env === 'conda') return { name: windows ? 'airgap-conda.ps1' : 'airgap-conda.sh', text: condaScript(hit, windows) }
+    if (env === 'gradle') return { name: windows ? 'airgap-gradle.ps1' : 'airgap-gradle.sh', text: gradleScript(hit, windows) }
+    return { name: windows ? 'airgap-jenkins.ps1' : 'airgap-jenkins.sh', text: jenkinsScript(hit, windows) }
   }
 
   function scoped(sources, focus, env) {
     if (!focus) return sources
-    const sameType = (env === 'apt' && focus.type === 'apt') || (env === 'python' && focus.type === 'pypi') || (env === 'maven' && focus.type === 'maven')
+    const wanted = { apt: 'apt', python: 'pypi', maven: 'maven', conda: 'conda', gradle: 'gradle', jenkins: 'jenkins' }[env]
+    const sameType = focus.type === wanted
     if (!sameType) return sources
     if (env !== 'apt') return sources.filter(function (src) { return src.publicUrl === focus.publicUrl })
     return sources.filter(function (src) { return src.publicUrl === focus.publicUrl })
@@ -134,7 +186,7 @@
     const box = document.createElement('div')
     box.id = 'scriptDialog'
     box.className = 'hidden'
-    box.innerHTML = '<form><h2>下载配置脚本</h2><label>系统<select name="os"><option value="ubuntu">Ubuntu</option><option value="debian">Debian</option><option value="windows">Windows</option></select></label><label>架构<select name="arch"><option value="amd64">amd64</option><option value="arm64">arm64</option><option value="armhf">armhf</option></select></label><label>版本<select name="version"></select></label><label>环境<select name="env"><option value="apt">APT 软件源</option><option value="python">Python</option><option value="maven">Maven</option></select></label><p class="hint"></p><div><button type="submit" class="primary">下载</button> <button type="button" data-close>关闭</button></div></form>'
+    box.innerHTML = '<form><h2>下载配置脚本</h2><label>电脑系统<select name="os"><option value="ubuntu">Ubuntu</option><option value="debian">Debian</option><option value="windows">Windows</option></select></label><label>处理器<select name="arch"><option value="amd64">64 位 Intel/AMD</option><option value="arm64">64 位 ARM</option><option value="armhf">32 位 ARM</option></select></label><label>系统版本<select name="version"></select></label><label>要配置的软件<select name="env"><option value="apt">Ubuntu / Debian 软件源</option><option value="python">Python（pip）</option><option value="maven">Maven</option><option value="conda">Conda</option><option value="gradle">Gradle</option><option value="jenkins">Jenkins 插件</option></select></label><p class="hint"></p><div><button type="submit" class="primary">下载</button> <button type="button" data-close>关闭</button></div></form>'
     document.body.appendChild(box)
   }
 
@@ -154,15 +206,14 @@
     const os = form.elements.os
     const version = form.elements.version
     const env = form.elements.env
-    if (focus && focus.type === 'pypi') env.value = 'python'
-    else if (focus && focus.type === 'maven') env.value = 'maven'
-    else env.value = 'apt'
+    const envByType = { pypi: 'python', maven: 'maven', conda: 'conda', gradle: 'gradle', jenkins: 'jenkins' }
+    env.value = (focus && envByType[focus.type]) || 'apt'
     const preferred = focus && focus.suite ? baseSuite(focus.suite) : ''
     if (preferred && versions.debian.indexOf(preferred) >= 0) os.value = 'debian'
     else if (focus && focus.type === 'apt' && repoOf(focus.publicUrl) === 'debian') os.value = 'debian'
     else if (os.value === 'windows' && env.value === 'apt') os.value = 'ubuntu'
     fillVersions(version, os.value, preferred)
-    hint.textContent = '下载后直接运行。APT 脚本会写入钥匙和软件源并执行 apt-get update。'
+    hint.textContent = '下载后直接运行。Ubuntu 和 Debian 会装上签名钥匙并更新软件源。Python、Maven、Conda、Gradle、Jenkins 会把软件改成使用这台内网服务器。系统版本只在配置 Ubuntu 或 Debian 时有用。'
     os.onchange = function () { fillVersions(version, os.value, preferred) }
     form.onsubmit = function (event) {
       event.preventDefault()

@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations(
 CREATE TABLE IF NOT EXISTS sources(
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
-  type TEXT NOT NULL CHECK(type IN('apt','pypi','npm','maven')),
+  type TEXT NOT NULL CHECK(type IN('apt','pypi','npm','maven','conda','gradle','jenkins')),
   provider TEXT NOT NULL,
   upstream_url TEXT NOT NULL,
   root_path TEXT NOT NULL,

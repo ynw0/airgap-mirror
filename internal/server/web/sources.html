@@ -43,7 +43,7 @@
   </header>
   <main>
     <section class="card">
-      <p>这个页面不用登录。下载脚本后，在要装软件的电脑上运行，会按所选系统、架构、版本和环境写好配置。</p>
+      <p>这个页面不用登录。下载脚本后，在要装软件的电脑上运行。选好电脑系统、处理器、系统版本，以及要配置的软件。</p>
       <p id="pageUrl"></p>
       <button class="primary" id="copyAll" type="button" disabled>下载配置脚本</button>
       <div id="list"></div>
@@ -79,7 +79,7 @@
     function usable(src) {
       if (!src.enabled || !src.publicUrl) return false
       if (src.type === 'apt') return !!(src.suite && src.components && src.components.length)
-      return src.type === 'pypi' || src.type === 'maven'
+      return src.type === 'pypi' || src.type === 'maven' || src.type === 'conda' || src.type === 'gradle' || src.type === 'jenkins'
     }
     async function load() {
       const list = document.querySelector('#list')

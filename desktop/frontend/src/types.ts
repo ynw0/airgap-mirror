@@ -1,4 +1,4 @@
-export type SourceType = 'apt' | 'pypi' | 'npm' | 'maven'
+export type SourceType = 'apt' | 'pypi' | 'npm' | 'maven' | 'conda' | 'gradle' | 'jenkins'
 export type EpochStatus = 'PLANNED' | 'DOWNLOADING' | 'TRANSFERRING' | 'PUBLISHABLE' | 'PUBLISHED' | 'COMPLETE' | 'FAILED' | 'CANCELLED'
 export type BatchStatus = 'PLANNED' | 'DOWNLOADING' | 'VERIFYING' | 'READY' | 'TRANSFERRING' | 'IMPORTING' | 'IMPORTED' | 'FAILED'
 

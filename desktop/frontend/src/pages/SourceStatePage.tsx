@@ -116,14 +116,14 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged }: Prop
     setDestination(target); setBusy(true); setMessage('')
     try {
       const result = await app().ExportStateCapsule(selectedIDs, target)
-      setMessage(`状态胶囊已保存：${result.path}`)
+      setMessage(`源清单已保存：${result.path}`)
       await onCapsuleChanged()
     } catch (e) { setMessage(errorText(e)) } finally { setBusy(false) }
   }
 
   return <section className="page-stack">
     <div className="page-header">
-      <div><h2>源状态</h2><p>别的电脑请填网站地址，例如 http://mirror.costar.com 。不要填 8787，那个端口只在服务器自己身上开着。账号默认 admin，密码是服务器 /etc/airgap-mirror/agent.env 里的口令。</p></div>
+      <div><h2>服务器上的软件源</h2><p>别的电脑请填网站地址，例如 http://mirror.costar.com 。不要填 8787，那个端口只在服务器自己身上开着。账号默认 admin，密码写在服务器文件 /etc/airgap-mirror/agent.env 里。</p></div>
       <span className={`connection ${overview?.connected ? 'ok' : ''}`}>{overview?.connected ? '已连接' : '未连接'}</span>
     </div>
 
@@ -140,15 +140,15 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged }: Prop
 
     <div className="card table-card">
       <div className="card-title">
-        <span>镜像源</span>
+        <span>已经登记的软件源</span>
         <div className="button-row">{overview ? <>
-          <span>{groupByRoot(overview.sources).length} 个仓库 · {overview.sources.length} 个套件</span>
+          <span>{groupByRoot(overview.sources).length} 个目录 · {overview.sources.length} 个版本</span>
           {overview.sources[0] && <span>{formatBytes(overview.sources[0].capacity.freeBytes)} 可用</span>}
-          <button disabled={busy} onClick={() => setEditor('create')}>新建源</button>
+          <button disabled={busy} onClick={() => setEditor('create')}>新建软件源</button>
         </> : <span>等待连接</span>}</div>
       </div>
-      <p>装软件用 http://mirror.costar.com/mirror-list 里的脚本。这里的对象数要等清点成功后才有数字。磁盘上没有的组件不会再让清点整次失败。</p>
-      <div className="table-wrap"><table><thead><tr><th></th><th>仓库</th><th>已清点</th><th>更新时间</th></tr></thead>
+      <p>装软件请打开 http://mirror.costar.com/mirror-list ，下载脚本后运行。下面的文件个数要等统计完成后才有数字。目录里缺了的文件会跳过，不会让整次统计失败。</p>
+      <div className="table-wrap"><table><thead><tr><th></th><th>目录</th><th>已统计的文件</th><th>更新时间</th></tr></thead>
         <tbody>{overview?.sources.length ? groupByRoot(overview.sources).map(group => {
           const ids = group.items.map(row => row.source.id)
           const objects = group.items.reduce((n, row) => n + row.state.liveObjects, 0)
@@ -156,13 +156,13 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged }: Prop
           const updated = group.items.map(row => row.state.updatedAt).sort().at(-1) || ''
           return <tr key={group.path}>
             <td><input type="checkbox" checked={ids.every(id => selected.has(id))} onChange={e => setSelected(prev => { const n = new Set(prev); ids.forEach(id => e.target.checked ? n.add(id) : n.delete(id)); return n })} /></td>
-            <td><strong>{group.path}</strong><small>{group.items.length} 个套件</small>
-              <details><summary>查看套件</summary><ul className="suite-list">{group.items.map(row => <li key={row.source.id}><span>{row.source.name}</span><span className="button-row"><button disabled={busy} onClick={() => setEditor(row.source)}>编辑</button><button className="danger-ghost" disabled={busy || !!row.state.activeEpochId} onClick={() => void deleteSource(row.source)}>删除</button></span></li>)}</ul></details>
+            <td><strong>{group.path}</strong><small>{group.items.length} 个版本</small>
+              <details><summary>查看里面的版本</summary><ul className="suite-list">{group.items.map(row => <li key={row.source.id}><span>{row.source.name}</span><span className="button-row"><button disabled={busy} onClick={() => setEditor(row.source)}>修改</button><button className="danger-ghost" disabled={busy || !!row.state.activeEpochId} onClick={() => void deleteSource(row.source)}>删除</button></span></li>)}</ul></details>
             </td>
             <td>{formatCount(objects)}<small>{formatBytes(bytes)}</small></td>
             <td>{formatDate(updated)}</td>
           </tr>
-        }) : <tr><td colSpan={4} className="empty">连接内网代理后显示源状态。</td></tr>}</tbody>
+        }) : <tr><td colSpan={4} className="empty">连上服务器后，这里列出已经登记的软件源。</td></tr>}</tbody>
       </table></div>
     </div>
 
@@ -178,7 +178,7 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged }: Prop
           {groupByRoot(overview.sources ?? []).map(group => <optgroup key={group.path} label={group.path}>{group.items.map(x => <option key={x.source.id} value={x.source.id}>{x.source.name}{x.state.activeEpochId ? ' · 进行中' : ''}</option>)}</optgroup>)}
         </select></label>
       </div>
-      <div className="table-wrap"><table><thead><tr><th>同步任务</th><th>状态</th><th>基准 → 目标</th><th>数据量</th><th>分批</th><th>创建时间</th><th></th></tr></thead>
+      <div className="table-wrap"><table><thead><tr><th>这一次更新</th><th>状态</th><th>从哪个版本到哪个版本</th><th>大小</th><th>分成几批</th><th>创建时间</th><th></th></tr></thead>
         <tbody>{epochs.length ? epochs.map(e => <tr key={e.id}>
           <td><code>{shortID(e.id)}</code></td>
           <td><span className={`status status-${e.status.toLowerCase()}`}>{formatStatus(e.status)}</span></td>
@@ -194,7 +194,7 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged }: Prop
     <MaintenancePanel overview={overview} />
 
     <div className="card export-row">
-      <div><h3>导出状态胶囊</h3><p>只包含源状态与目录快照，不包含软件包本体。复制到互联网电脑后用于增量分析。</p></div>
+      <div><h3>导出源清单</h3><p>只保存软件源的名单和当前版本，不包含软件包本身。拿到能上网的电脑后，用它计算还要下载哪些新文件。</p></div>
       <div className="path-picker"><input value={destination} onChange={e => setDestination(e.target.value)} placeholder="选择 .mstate 保存位置" /><button onClick={chooseDestination}>浏览</button><button className="primary" disabled={!overview || busy || !selectedIDs.length} onClick={exportCapsule}>导出 {selectedIDs.length ? `(${selectedIDs.length})` : ''}</button></div>
     </div>
     {message && <div className="notice">{message}</div>}

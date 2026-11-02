@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { aptDistros, aptRootPlaceholder, aptUpstreamFor, inferAptDistro, type AptDistro } from './aptPresets'
 import type { Source, SourceInput, SourceType } from '../types'
 
-type Kind = 'apt' | 'pypi' | 'npm' | 'maven-generic' | 'maven-central'
+type Kind = 'apt' | 'pypi' | 'npm' | 'maven-generic' | 'maven-central' | 'conda' | 'gradle' | 'jenkins'
 
 type Coordinate = {
   groupId: string
@@ -20,11 +20,14 @@ type Props = {
 }
 
 const kinds: Array<{ id: Kind; label: string; type: SourceType; provider: string }> = [
-  { id: 'apt', label: 'APT 软件源', type: 'apt', provider: 'apt-generic' },
-  { id: 'pypi', label: 'PyPI', type: 'pypi', provider: 'pypi' },
+  { id: 'apt', label: 'Ubuntu / Debian 软件源', type: 'apt', provider: 'apt-generic' },
+  { id: 'pypi', label: 'Python（pip）', type: 'pypi', provider: 'pypi' },
   { id: 'npm', label: 'npm', type: 'npm', provider: 'npmjs' },
-  { id: 'maven-generic', label: 'Maven 通用仓库', type: 'maven', provider: 'maven-generic' },
-  { id: 'maven-central', label: 'Maven Central 依赖集', type: 'maven', provider: 'maven-central' },
+  { id: 'maven-generic', label: 'Maven', type: 'maven', provider: 'maven-generic' },
+  { id: 'maven-central', label: 'Maven 指定的几个包', type: 'maven', provider: 'maven-central' },
+  { id: 'conda', label: 'Conda', type: 'conda', provider: 'conda' },
+  { id: 'gradle', label: 'Gradle', type: 'gradle', provider: 'gradle' },
+  { id: 'jenkins', label: 'Jenkins 插件', type: 'jenkins', provider: 'jenkins' },
 ]
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -144,6 +147,12 @@ export function SourceEditor({ source, busy, onCancel, onSubmit }: Props) {
         return { replicationUrl: replicationUrl.trim(), changePageSize, allDocsPageSize }
       case 'maven-generic':
         return { indexUrl: indexUrl.trim(), inventoryMode: inventoryMode.trim() }
+      case 'conda':
+        return { inventoryMode: 'filesystem', channels: Array.isArray(initial.channels) ? initial.channels : [] }
+      case 'gradle':
+        return { inventoryMode: 'filesystem' }
+      case 'jenkins':
+        return { inventoryMode: 'filesystem', entry: String(initial.entry ?? '') }
       case 'maven-central':
         return {
           mode: 'dependency-set',
@@ -176,8 +185,8 @@ export function SourceEditor({ source, busy, onCancel, onSubmit }: Props) {
 
   return <div className="card source-editor">
     <div className="card-title">
-      <span>{editing ? '编辑源' : '新建源'}</span>
-      {source ? <code>{source.id}</code> : <span>提交后由内网代理分配编号</span>}
+      <span>{editing ? '修改软件源' : '新建软件源'}</span>
+      {source ? <code>{source.id}</code> : <span>保存后由服务器分配编号</span>}
     </div>
     <div className="form-grid source-form">
       <label>名称<input value={name} onChange={e => setName(e.target.value)} /></label>
@@ -197,7 +206,7 @@ export function SourceEditor({ source, busy, onCancel, onSubmit }: Props) {
         'https://upstream.example/repository'
       } /></label>
       <label>仓库目录<input value={rootPath} onChange={e => setRootPath(e.target.value)} placeholder={kind === 'apt' ? aptRootPlaceholder(aptDistro) : '/srv/mirror/...'} /></label>
-      <label className="span-2">内网访问地址<input value={publicUrl} onChange={e => setPublicUrl(e.target.value)} placeholder="https://repo.internal/..." /></label>
+      <label className="span-2">内网网址<input value={publicUrl} onChange={e => setPublicUrl(e.target.value)} placeholder="http://mirror.costar.com/..." /></label>
       {kind === 'apt' && <>
         <label>发行版
           <select value={aptDistro} onChange={e => applyAptDistro(e.target.value as AptDistro | '')}>
@@ -207,7 +216,7 @@ export function SourceEditor({ source, busy, onCancel, onSubmit }: Props) {
             <option value="custom">自定义</option>
           </select>
         </label>
-        <label>版本套件{aptDistro === 'custom' || aptDistro === ''
+        <label>系统版本{aptDistro === 'custom' || aptDistro === ''
           ? <input value={suite} onChange={e => setSuite(e.target.value)} placeholder="bookworm / jammy" />
           : <select value={suite} onChange={e => applyAptSuite(e.target.value)} disabled={!aptDistro}>
               {!suite && <option value="">请选择</option>}
@@ -243,13 +252,14 @@ export function SourceEditor({ source, busy, onCancel, onSubmit }: Props) {
       </>}
       {kind === 'maven-generic' && <>
         <label className="span-2">索引地址<input value={indexUrl} onChange={e => setIndexUrl(e.target.value)} placeholder="https://upstream.example/mirror-index.ndjson" /></label>
-        <label>清点方式
+        <label>怎么统计文件
           <select value={inventoryMode} onChange={e => setInventoryMode(e.target.value)}>
-            <option value="filesystem">扫描文件系统</option>
+            <option value="filesystem">直接数磁盘上的文件</option>
           </select>
         </label>
       </>}
     </div>
+    {(kind === 'conda' || kind === 'gradle' || kind === 'jenkins') && <p>这类软件源直接使用磁盘上已经有的文件，不会从网上下载。装软件的电脑请到网页下载配置脚本。</p>}
     {kind === 'maven-central' && <div className="coord-block">
       <div className="card-title"><span>依赖坐标</span><button type="button" onClick={() => setCoordinates(prev => [...prev, emptyCoordinate()])}>添加坐标</button></div>
       <div className="table-wrap"><table><thead><tr><th>组织</th><th>构件</th><th>版本</th><th>包装</th><th>分类器</th><th></th></tr></thead>

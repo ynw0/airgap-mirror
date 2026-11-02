@@ -73,11 +73,11 @@ export function InternetSyncPage({ capsules, onCapsules }: Props) {
       setPlan(result)
       if (!result.noChanges) setEpochView({ epoch: result.plan.epoch, batches: result.batches })
       setHistory(await app().ListEpochs(capsuleID, sourceID))
-      setMessage(result.noChanges ? '上游游标未变化，无需下载。' : `已规划 ${result.batches.length} 个分批。`)
+      setMessage(result.noChanges ? '网上版本没有变化，不用下载。' : `已经分成 ${result.batches.length} 批，可以开始下载。`)
     } catch (e) { setMessage(errorText(e)) } finally { setBusy(false) }
   }
   async function cancelLocal(epochID: string) {
-    if (!window.confirm('取消这次还没下载的规划？取消后才能重新分析。')) return
+    if (!window.confirm('取消这次还没下载的计划？取消后才能重新计算。')) return
     setBusy(true); setMessage('')
     try {
       await app().CancelLocalEpoch(epochID)
@@ -138,36 +138,36 @@ export function InternetSyncPage({ capsules, onCapsules }: Props) {
 
   const batches = epochView?.batches ?? plan?.batches ?? []
   return <section className="page-stack">
-    <div className="page-header"><div><h2>互联网同步</h2><p>导入内网状态，冻结一次同步，按移动介质容量规划并断点下载。</p></div><button className="primary" disabled={busy} onClick={importCapsule}>导入状态胶囊</button></div>
+    <div className="page-header"><div><h2>从网上下载</h2><p>先导入服务器上的源清单，再选择从哪个网站下载新文件，下到移动硬盘。下载可以中断，下次接着下。</p></div><button className="primary" disabled={busy} onClick={importCapsule}>导入源清单</button></div>
 
     <div className="card form-grid sync-selector">
-      <label>状态胶囊<select value={capsuleID} onChange={e => setCapsuleID(e.target.value)}><option value="">请选择</option>{capsules.map(c => <option key={c.id} value={c.id}>{shortID(c.id)} · {formatDate(c.exportedAt)}</option>)}</select></label>
+      <label>源清单<select value={capsuleID} onChange={e => setCapsuleID(e.target.value)}><option value="">请选择</option>{capsules.map(c => <option key={c.id} value={c.id}>{shortID(c.id)} · {formatDate(c.exportedAt)}</option>)}</select></label>
       <label>源<select value={sourceID} onChange={e => { setSourceID(e.target.value); setProbe(null); setPlan(null); setEpochView(null) }}><option value="">请选择</option>{capsule?.sources.map(s => <option key={s.source.id} value={s.source.id}>{s.source.name}</option>)}</select></label>
       <label>上游地址<select value={visiblePresets.some(item => item.url === upstream) ? upstream : ''} onChange={e => { if (e.target.value) setUpstream(e.target.value) }}><option value="">自己填写</option>{visiblePresets.map(item => <option key={item.id} value={item.url}>{item.name}</option>)}</select></label>
       <label>地址<input value={upstream} onChange={e => setUpstream(e.target.value)} placeholder="https://mirrors.tuna.tsinghua.edu.cn/debian" /></label>
       <div className="button-row align-end"><button type="button" onClick={addPreset}>添加</button><button type="button" onClick={removePreset}>删除</button><button type="button" onClick={restorePresets}>恢复内置</button></div>
       <label>每批上限 (TiB)<input type="number" min="0.1" step="0.1" value={batchTiB} onChange={e => setBatchTiB(Number(e.target.value))} /></label>
       <label>每包目标 (GiB)<input type="number" min="1" step="1" value={packGiB} onChange={e => setPackGiB(Number(e.target.value))} /></label>
-      <div className="button-row align-end"><button disabled={!sourceID || busy} onClick={probeSource}>探测上游</button><button className="primary" disabled={!sourceID || busy} onClick={analyze}>分析并规划</button></div>
+      <div className="button-row align-end"><button disabled={!sourceID || busy} onClick={probeSource}>查看网上版本</button><button className="primary" disabled={!sourceID || busy} onClick={analyze}>计算要下载的文件</button></div>
     </div>
 
-    {probe && !plan && <div className="notice">已读到上游版本，这还不是下载计划。点「分析并规划」后，下面才会出现可以下载的批次。要从互联网拉新包，上游不要填内网镜像自己，Debian 用 https://deb.debian.org/debian 。</div>}
+    {probe && !plan && <div className="notice">已经看到网上的版本，但还没有下载清单。请点「计算要下载的文件」。要从网上下新文件，上面的地址要填网上的镜像，不要填内网这台服务器自己。</div>}
     {plan && <div className="metrics-grid">
-      <div className="metric"><span>基准游标</span><strong>{formatCursorKind(plan?.state.liveCursor.kind ?? capsule?.sources.find(x => x.source.id === sourceID)?.state.liveCursor.kind)}</strong><small>{plan?.state.liveCursor.value ?? '—'}</small></div>
-      <div className="metric"><span>目标游标</span><strong>{formatCursorKind(plan?.plan.epoch.targetCursor.kind ?? probe?.cursor.kind)}</strong><small>{plan?.plan.epoch.targetCursor.value ?? probe?.cursor.value ?? '—'}</small></div>
-      <div className="metric"><span>计划数据量</span><strong>{formatBytes(plan?.plan.epoch.totalBytes ?? 0)}</strong><small>{formatCount(plan?.plan.artifactCount ?? 0)} 个对象</small></div>
-      <div className="metric"><span>发布单元</span><strong>{formatCount(plan?.plan.publishUnitCount ?? 0)}</strong><small>{formatCount(plan?.plan.metadataCount ?? 0)} 条元数据</small></div>
+      <div className="metric"><span>服务器现在的版本</span><strong>{formatCursorKind(plan?.state.liveCursor.kind ?? capsule?.sources.find(x => x.source.id === sourceID)?.state.liveCursor.kind)}</strong><small>{plan?.state.liveCursor.value ?? '—'}</small></div>
+      <div className="metric"><span>网上的版本</span><strong>{formatCursorKind(plan?.plan.epoch.targetCursor.kind ?? probe?.cursor.kind)}</strong><small>{plan?.plan.epoch.targetCursor.value ?? probe?.cursor.value ?? '—'}</small></div>
+      <div className="metric"><span>准备下载</span><strong>{formatBytes(plan?.plan.epoch.totalBytes ?? 0)}</strong><small>{formatCount(plan?.plan.artifactCount ?? 0)} 个文件</small></div>
+      <div className="metric"><span>要一起更新的组</span><strong>{formatCount(plan?.plan.publishUnitCount ?? 0)}</strong><small>{formatCount(plan?.plan.metadataCount ?? 0)} 个索引文件</small></div>
     </div>}
 
     <div className="card">
-      <div className="card-title"><span>分批下载</span><div className="path-picker compact"><input value={destination} onChange={e => setDestination(e.target.value)} placeholder="移动硬盘 / 下载目录" /><button onClick={chooseDestination}>浏览</button><label className="inline-label">并发<input type="number" min="1" max="16" value={concurrency} onChange={e => setConcurrency(Number(e.target.value))} /></label></div></div>
+      <div className="card-title"><span>下载到硬盘</span><div className="path-picker compact"><input value={destination} onChange={e => setDestination(e.target.value)} placeholder="移动硬盘或下载文件夹" /><button onClick={chooseDestination}>选择文件夹</button><label className="inline-label">同时下载<input type="number" min="1" max="16" value={concurrency} onChange={e => setConcurrency(Number(e.target.value))} /></label></div></div>
       {batches.length ? <div className="batch-grid">{batches.map(batch => {
         const p = progress[batch.id]; const total = p?.totalBytes ?? batch.plannedBytes; const done = p?.downloadedBytes ?? 0; const pct = total ? Math.min(100, done / total * 100) : (batch.status === 'READY' ? 100 : 0); const active = running.has(batch.id)
         return <article className="batch-card" key={batch.id}><div className="batch-head"><div><strong>第 {batch.sequence} 批</strong><small>{shortID(batch.id)}</small></div><span className={`status status-${batch.status.toLowerCase()}`}>{formatStatus(p?.batch.status ?? batch.status)}</span></div><div className="batch-stats"><span>{formatBytes(batch.plannedBytes)}</span><span>{formatCount(batch.objectCount)} 个对象</span><span>{batch.packCount} 个数据包</span></div><div className="progress"><div style={{width: `${pct}%`}} /></div><small>{formatBytes(done)} / {formatBytes(total)} · {pct.toFixed(1)}%{p ? ` · ${p.verifiedEntries}/${p.totalEntries} 已校验` : ''}</small><div className="button-row"><button onClick={() => refreshBatchProgress(batch.id)}>刷新</button>{active ? <button onClick={() => pause(batch.id)}>暂停</button> : <button className="primary" disabled={batch.status === 'READY' || batch.status === 'IMPORTED'} onClick={() => download(batch)}>下载 / 继续</button>}</div></article>
-      })}</div> : <div className="empty panel-empty">{plan ? '这次规划没有要下载的文件。' : '点「分析并规划」后，这里出现下载。只点探测不会产生下载。'}</div>}
+      })}</div> : <div className="empty panel-empty">{plan ? '这次没有要下载的新文件。' : '点「计算要下载的文件」后，这里才会出现可以下载的内容。只点「查看网上版本」不会开始下载。'}</div>}
     </div>
 
-    <div className="card table-card"><div className="card-title"><span>本机同步历史</span><button disabled={!sourceID} onClick={async () => sourceID && setHistory(await app().ListEpochs(capsuleID, sourceID))}>刷新</button></div><div className="table-wrap"><table><thead><tr><th>同步任务</th><th>状态</th><th>基准 → 目标</th><th>数据量</th><th>分批</th><th>创建时间</th><th></th></tr></thead><tbody>{history.length ? history.map(e => <tr key={e.id}><td><code>{shortID(e.id)}</code></td><td><span className={`status status-${e.status.toLowerCase()}`}>{formatStatus(e.status)}</span></td><td><small className="mono clip">{e.baseCursor.value} → {e.targetCursor.value}</small></td><td>{formatBytes(e.totalBytes)}<small>{formatCount(e.totalObjects)} 个对象</small></td><td>{e.totalBatches}</td><td>{formatDate(e.createdAt)}</td><td><div className="button-row">{e.totalBatches > 0 && <button onClick={() => resume(e.id)}>打开</button>}{e.status === 'PLANNED' && <button className="danger-ghost" disabled={busy} onClick={() => cancelLocal(e.id)}>取消</button>}</div></td></tr>) : <tr><td colSpan={7} className="empty">暂无历史。</td></tr>}</tbody></table></div></div>
+    <div className="card table-card"><div className="card-title"><span>这台电脑上的下载记录</span><button disabled={!sourceID} onClick={async () => sourceID && setHistory(await app().ListEpochs(capsuleID, sourceID))}>刷新</button></div><div className="table-wrap"><table><thead><tr><th>这一次下载</th><th>状态</th><th>从哪个版本到哪个版本</th><th>大小</th><th>分成几批</th><th>创建时间</th><th></th></tr></thead><tbody>{history.length ? history.map(e => <tr key={e.id}><td><code>{shortID(e.id)}</code></td><td><span className={`status status-${e.status.toLowerCase()}`}>{formatStatus(e.status)}</span></td><td><small className="mono clip">{e.baseCursor.value} → {e.targetCursor.value}</small></td><td>{formatBytes(e.totalBytes)}<small>{formatCount(e.totalObjects)} 个文件</small></td><td>{e.totalBatches}</td><td>{formatDate(e.createdAt)}</td><td><div className="button-row">{e.totalBatches > 0 && <button onClick={() => resume(e.id)}>打开</button>}{e.status === 'PLANNED' && <button className="danger-ghost" disabled={busy} onClick={() => cancelLocal(e.id)}>取消</button>}</div></td></tr>) : <tr><td colSpan={7} className="empty">暂无历史。</td></tr>}</tbody></table></div></div>
     {message && <div className="notice">{message}</div>}
   </section>
 }

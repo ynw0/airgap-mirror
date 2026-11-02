@@ -5,6 +5,7 @@ import (
 
 	"github.com/ynw0/airgap-mirror/internal/adapters/apt"
 	"github.com/ynw0/airgap-mirror/internal/adapters/common"
+	"github.com/ynw0/airgap-mirror/internal/adapters/localfile"
 	"github.com/ynw0/airgap-mirror/internal/adapters/maven"
 	"github.com/ynw0/airgap-mirror/internal/adapters/npm"
 	"github.com/ynw0/airgap-mirror/internal/adapters/pypi"
@@ -21,5 +22,8 @@ func NewDefaultRegistry(client *http.Client) (*Registry, error) {
 		npm.New(client),
 		maven.NewGeneric(client),
 		maven.NewCentral(client),
+		localfile.NewConda(client),
+		localfile.NewGradle(client),
+		localfile.NewJenkins(client),
 	)
 }

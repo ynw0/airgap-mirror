@@ -77,7 +77,7 @@ export function MaintenancePanel({ overview }: Props) {
       const job = await app().StartInventory(sourceID)
       trackInventory(job.id, source?.source.name || sourceID)
       if (typeof Notification !== 'undefined' && Notification.permission === 'default') void Notification.requestPermission()
-      setSelectedJobID(job.id); setCandidates(null); setMessage('已在后台清点，完成后会通知。可以离开这个页面。')
+      setSelectedJobID(job.id); setCandidates(null); setMessage('已经开始统计磁盘上的文件，统计完会通知你。可以离开这个页面。')
       await refreshJobs()
     } catch (e) { setMessage(errorText(e)) }
     finally { setBusy(false) }
@@ -134,15 +134,15 @@ export function MaintenancePanel({ overview }: Props) {
 
   return <>
     <div className="card">
-      <div className="card-title"><span>维护</span><span>清点与物理回收均在内网代理执行</span></div>
+      <div className="card-title"><span>检查磁盘上的文件</span><span>在服务器上统计，不在这台电脑上统计</span></div>
       <div className="form-grid">
         <label>源<select value={sourceID} onChange={e => setSourceID(e.target.value)} disabled={!overview || busy}>
           {groupByRoot(overview?.sources ?? []).map(group => <optgroup key={group.path} label={group.path}>{group.items.map(x => <option key={x.source.id} value={x.source.id}>{x.source.name}</option>)}</optgroup>)}
         </select></label>
-        <div className="span-2"><p>清点在后台统计磁盘上实际有的文件，完成后会通知。Release 里写了但目录不存在的组件会跳过。大仓库核对会花很长时间。回收默认只列出候选，不删除文件。</p>{source?.source.type === 'apt' && <small>APT 默认不清理共享软件包目录；仅当源配置勾选「允许回收软件包目录」时才会物理删除。</small>}</div>
+        <div className="span-2"><p>点「统计文件」后，服务器会在后台数磁盘上实际有的文件，数完会通知你。索引里写了、但目录里没有的部分会跳过。文件很多时要等很久。清理只是先列出可以删的文件，不会马上删除。</p>{source?.source.type === 'apt' && <small>Ubuntu 和 Debian 默认不删除安装包目录。只有这条源允许清理时，才会真正删文件。</small>}</div>
         <div className="button-row align-end">
-          <button disabled={!sourceID || !!activeJob || busy} onClick={startInventory}>重新清点</button>
-          <button disabled={!sourceID || !!activeJob || busy} onClick={() => startGC(false)}>回收预览</button>
+          <button disabled={!sourceID || !!activeJob || busy} onClick={startInventory}>统计文件</button>
+          <button disabled={!sourceID || !!activeJob || busy} onClick={() => startGC(false)}>先看看能删哪些</button>
           {activeJob && <button className="danger-ghost" disabled={busy} onClick={cancelJob}>取消任务</button>}
           <button disabled={!sourceID || busy} onClick={refreshJobs}>刷新</button>
         </div>
@@ -150,7 +150,7 @@ export function MaintenancePanel({ overview }: Props) {
     </div>
 
     <div className="card table-card">
-      <div className="card-title"><span>维护任务</span><span>{jobs.length ? `${jobs.length} 条` : '暂无记录'}</span></div>
+      <div className="card-title"><span>统计和清理记录</span><span>{jobs.length ? `${jobs.length} 条` : '还没有记录'}</span></div>
       <div className="table-wrap"><table><thead><tr><th>任务</th><th>类型</th><th>状态</th><th>扫描</th><th>候选</th><th>实际删除</th><th>时间</th><th></th></tr></thead>
         <tbody>{jobs.length ? jobs.map(job => <tr key={job.id}>
           <td><code>{shortID(job.id)}</code>{job.errorText && <small className="clip">{job.errorText}</small>}</td>

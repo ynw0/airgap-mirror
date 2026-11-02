@@ -8,10 +8,13 @@ import (
 type SourceType string
 
 const (
-	SourceAPT   SourceType = "apt"
-	SourcePyPI  SourceType = "pypi"
-	SourceNPM   SourceType = "npm"
-	SourceMaven SourceType = "maven"
+	SourceAPT     SourceType = "apt"
+	SourcePyPI    SourceType = "pypi"
+	SourceNPM     SourceType = "npm"
+	SourceMaven   SourceType = "maven"
+	SourceConda   SourceType = "conda"
+	SourceGradle  SourceType = "gradle"
+	SourceJenkins SourceType = "jenkins"
 )
 
 type Cursor struct {

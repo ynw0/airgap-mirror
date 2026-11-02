@@ -17,6 +17,8 @@ type publicSourceView struct {
 	Enabled    bool     `json:"enabled"`
 	Suite      string   `json:"suite,omitempty"`
 	Components []string `json:"components,omitempty"`
+	Channels   []string `json:"channels,omitempty"`
+	Entry      string   `json:"entry,omitempty"`
 }
 
 func (a *API) legacySourcesRedirect(w http.ResponseWriter, r *http.Request) {
@@ -69,6 +71,8 @@ func projectPublicSource(src domain.Source) publicSourceView {
 	var cfg struct {
 		Suite      string   `json:"suite"`
 		Components []string `json:"components"`
+		Channels   []string `json:"channels"`
+		Entry      string   `json:"entry"`
 	}
 	if err := json.Unmarshal(src.ConfigJSON, &cfg); err != nil {
 		return view
@@ -76,6 +80,12 @@ func projectPublicSource(src domain.Source) publicSourceView {
 	if src.Type == domain.SourceAPT {
 		view.Suite = cfg.Suite
 		view.Components = cfg.Components
+	}
+	if src.Type == domain.SourceConda {
+		view.Channels = cfg.Channels
+	}
+	if src.Type == domain.SourceJenkins {
+		view.Entry = cfg.Entry
 	}
 	return view
 }
