@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	_ "modernc.org/sqlite"
 
@@ -29,19 +30,23 @@ const (
 )
 
 type Workspace struct {
-	Root     string
-	DB       *sql.DB
-	Store    *storesqlite.ClientStore
-	Registry ports.AdapterRegistry
-	HTTP     *http.Client
+	Root       string
+	DB         *sql.DB
+	Store      *storesqlite.ClientStore
+	Registry   ports.AdapterRegistry
+	HTTP       *http.Client
+	customHTTP bool
 }
 
 type AnalyzeOptions struct {
-	UpstreamURL     string `json:"upstreamUrl"`
-	IndexURL        string `json:"indexUrl"`
-	MaxBatchBytes   int64  `json:"maxBatchBytes"`
-	TargetPackBytes int64  `json:"targetPackBytes"`
-	PageSize        int    `json:"pageSize"`
+	UpstreamURL     string   `json:"upstreamUrl"`
+	IndexURL        string   `json:"indexUrl"`
+	MaxBatchBytes   int64    `json:"maxBatchBytes"`
+	TargetPackBytes int64    `json:"targetPackBytes"`
+	PageSize        int      `json:"pageSize"`
+	MirrorURLs      []string `json:"mirrorUrls"`
+	TimeoutSeconds  int      `json:"timeoutSeconds"`
+	Retries         *int     `json:"retries"`
 }
 
 type SyncPlan struct {
@@ -75,12 +80,13 @@ func OpenWorkspace(ctx context.Context, root string, httpClient *http.Client) (*
 	if err = os.MkdirAll(abs, 0755); err != nil {
 		return nil, err
 	}
+	customHTTP := httpClient != nil
 	if httpClient == nil {
 		httpClient = common.NewHTTPClient()
 	}
 	// busy_timeout 写在 DSN 上，连接池里每条连接都会带上。
 	// 下载 goroutine 只在写进度时碰库，单连接即可，避免 Windows 上多连接 SQLITE_BUSY。
-	db, err := sql.Open("sqlite", filepath.Join(abs, "client.sqlite")+"?_pragma=busy_timeout(60000)")
+	db, err := sql.Open("sqlite", filepath.Join(abs, "client.sqlite")+"?_pragma=busy_timeout(60000)&_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +101,7 @@ func OpenWorkspace(ctx context.Context, root string, httpClient *http.Client) (*
 		_ = db.Close()
 		return nil, err
 	}
-	return &Workspace{Root: abs, DB: db, Store: storesqlite.NewClientStore(db), Registry: registry, HTTP: httpClient}, nil
+	return &Workspace{Root: abs, DB: db, Store: storesqlite.NewClientStore(db), Registry: registry, HTTP: httpClient, customHTTP: customHTTP}, nil
 }
 
 func (w *Workspace) Close() error {
@@ -248,6 +254,10 @@ func (w *Workspace) AnalyzeSource(ctx context.Context, capsuleID, sourceID strin
 	if err != nil {
 		return out, err
 	}
+	policy, err := downloadPolicy(source.UpstreamURL, opts)
+	if err != nil {
+		return out, err
+	}
 	plan, err := adapter.Analyze(ctx, ports.AnalyzeRequest{
 		CapsuleID: capsuleID,
 		Source:    source,
@@ -255,7 +265,7 @@ func (w *Workspace) AnalyzeSource(ctx context.Context, capsuleID, sourceID strin
 		Workset:   w.Store,
 		Catalog:   catalog,
 		Generated: service.GeneratedStore{Root: filepath.Join(w.Root, "generated")},
-	}, w.Store)
+	}, downloadPlanSink{ClientStore: w.Store, policy: policy})
 	if err != nil {
 		return out, fmt.Errorf("分析软件源 %s 的更新失败: %w", source.Name, err)
 	}
@@ -294,34 +304,38 @@ func (w *Workspace) AnalyzeSource(ctx context.Context, capsuleID, sourceID strin
 	return out, err
 }
 
-// CancelLocalEpoch 放弃没有保存下载进度的本机任务，便于重新生成计划。
+// CancelLocalEpoch 结束尚未进入内网导入的下载任务。
 func (w *Workspace) CancelLocalEpoch(ctx context.Context, epochID string) error {
 	epoch, err := w.Store.GetEpoch(ctx, epochID)
 	if err != nil {
 		return err
 	}
 	if epoch.Status != domain.EpochPlanned && epoch.Status != domain.EpochDownloading {
-		return fmt.Errorf("只能放弃尚未下载文件的任务: %w", domain.ErrConflict)
+		return fmt.Errorf("只能取消尚未下载完成的任务: %w", domain.ErrConflict)
 	}
 	batches, err := w.Store.ListBatches(ctx, epochID)
 	if err != nil {
 		return err
 	}
 	for _, batch := range batches {
-		if batch.Status != domain.BatchPlanned && batch.Status != domain.BatchDownloading {
-			return fmt.Errorf("任务已有已下载的文件，请继续原任务: %w", domain.ErrConflict)
-		}
-		p, err := w.Store.DownloadBatchStats(ctx, batch.ID)
-		if err != nil {
-			return err
-		}
-		if p.DownloadedBytes != 0 || p.VerifiedEntries != 0 {
-			return fmt.Errorf("任务已有下载进度，请继续原任务: %w", domain.ErrConflict)
+		if batch.Status == domain.BatchTransferring || batch.Status == domain.BatchImported {
+			return fmt.Errorf("任务已开始向服务器导入，请先完成导入: %w", domain.ErrConflict)
 		}
 	}
 	epoch.Status = domain.EpochCancelled
 	epoch.ErrorText = "已取消"
 	return w.Store.UpdateEpoch(ctx, epoch)
+}
+
+func (w *Workspace) DeleteLocalEpoch(ctx context.Context, epochID string) error {
+	epoch, err := w.Store.GetEpoch(ctx, epochID)
+	if err != nil {
+		return err
+	}
+	if epoch.Status == domain.EpochPlanned || epoch.Status == domain.EpochDownloading {
+		return fmt.Errorf("请先取消未完成的下载任务: %w", domain.ErrConflict)
+	}
+	return w.Store.DeleteLocalEpoch(ctx, epochID)
 }
 
 func (w *Workspace) ResumeEpoch(ctx context.Context, epochID string) (domain.Epoch, []domain.Batch, error) {
@@ -380,6 +394,9 @@ func (w *Workspace) DownloadBatch(ctx context.Context, batchID string, opts Down
 	if err != nil {
 		return out, err
 	}
+	if epoch.Status == domain.EpochCancelled {
+		return out, fmt.Errorf("此下载任务已取消: %w", domain.ErrConflict)
+	}
 	bundleDir, err := bundleDirectory(opts.DestinationRoot, batch)
 	if err != nil {
 		return out, err
@@ -423,12 +440,22 @@ func (w *Workspace) DownloadBatch(ctx context.Context, batchID string, opts Down
 		}
 		fallthrough
 	case domain.BatchDownloading:
+		policy, err := w.Store.DownloadPolicy(ctx, epoch.ID)
+		if err != nil {
+			return out, err
+		}
+		httpClient := w.HTTP
+		if !w.customHTTP {
+			httpClient = common.NewHTTPClientWithTimeout(time.Duration(policy.TimeoutSeconds) * time.Second)
+			defer httpClient.CloseIdleConnections()
+		}
 		downloader := service.Downloader{
 			Plans:       w.Store,
 			Exec:        w.Store,
 			Progress:    w.Store,
-			Fetcher:     service.HTTPFetcher{Client: w.HTTP},
+			Fetcher:     service.HTTPFetcher{Client: httpClient},
 			Concurrency: opts.Concurrency,
+			Policy:      policy,
 		}
 		if err = downloader.DownloadBatch(ctx, batch.ID, bundleDir); err != nil {
 			return out, err
@@ -484,6 +511,13 @@ func (w *Workspace) RedownloadReadyBatch(ctx context.Context, batchID, destinati
 	}
 	if batch.Status != domain.BatchReady {
 		return fmt.Errorf("只有未导入的已下载批次可以重新下载: %w", domain.ErrConflict)
+	}
+	epoch, err := w.Store.GetEpoch(ctx, batch.EpochID)
+	if err != nil {
+		return err
+	}
+	if epoch.Status == domain.EpochCancelled {
+		return fmt.Errorf("此下载任务已取消: %w", domain.ErrConflict)
 	}
 	dir, err := bundleDirectory(destination, batch)
 	if err != nil {

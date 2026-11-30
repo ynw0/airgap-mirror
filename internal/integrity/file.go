@@ -7,12 +7,15 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"hash"
 	"io"
 	"os"
 	"strings"
 )
+
+var ErrUpstreamMismatch = errors.New("upstream integrity mismatch")
 
 func VerifyFile(path, sri string) (string, int64, error) {
 	f, err := os.Open(path)
@@ -56,7 +59,7 @@ func VerifyFile(path, sri string) (string, int64, error) {
 		return "", n, err
 	}
 	if upstream != nil && subtle.ConstantTimeCompare(upstream.Sum(nil), expected) != 1 {
-		return "", n, fmt.Errorf("upstream integrity mismatch")
+		return "", n, ErrUpstreamMismatch
 	}
 	return hex.EncodeToString(sha256Hash.Sum(nil)), n, nil
 }

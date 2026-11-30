@@ -391,14 +391,27 @@ func (a *App) ProbeSource(capsuleID, sourceID, upstreamURL, indexURL string) (do
 func (a *App) CancelLocalEpoch(epochID string) error {
 	a.opsMu.Lock()
 	defer a.opsMu.Unlock()
-	if len(a.downloadCancels) != 0 {
-		return fmt.Errorf("请先暂停当前下载: %w", domain.ErrConflict)
+	if len(a.downloadCancels) != 0 || len(a.transferCancels) != 0 {
+		return fmt.Errorf("请先暂停当前下载或导入: %w", domain.ErrConflict)
 	}
 	workspace, err := a.workspaceRef()
 	if err != nil {
 		return err
 	}
 	return workspace.CancelLocalEpoch(a.ctx, epochID)
+}
+
+func (a *App) DeleteLocalEpoch(epochID string) error {
+	a.opsMu.Lock()
+	defer a.opsMu.Unlock()
+	if len(a.downloadCancels) != 0 || len(a.transferCancels) != 0 {
+		return fmt.Errorf("请先暂停当前下载或导入: %w", domain.ErrConflict)
+	}
+	workspace, err := a.workspaceRef()
+	if err != nil {
+		return err
+	}
+	return workspace.DeleteLocalEpoch(a.ctx, epochID)
 }
 
 func (a *App) AnalyzeSource(capsuleID, sourceID string, opts mirrorclient.AnalyzeOptions) (mirrorclient.SyncPlan, error) {

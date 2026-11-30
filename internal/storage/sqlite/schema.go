@@ -90,7 +90,20 @@ func widenSourceTypes(ctx context.Context, db *sql.DB) error {
 	return tx.Commit()
 }
 
-func InitClient(ctx context.Context, db *sql.DB) error { return initSchema(ctx, db, clientSchema) }
+func InitClient(ctx context.Context, db *sql.DB) error {
+	if err := initSchema(ctx, db, clientSchema); err != nil {
+		return err
+	}
+	var hasOrigin bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('download_entries') WHERE name='upstream_url')`).Scan(&hasOrigin); err != nil {
+		return err
+	}
+	if !hasOrigin {
+		_, err := db.ExecContext(ctx, `ALTER TABLE download_entries ADD COLUMN upstream_url TEXT NOT NULL DEFAULT ''`)
+		return err
+	}
+	return nil
+}
 
 func initSchema(ctx context.Context, db *sql.DB, schema string) error {
 	if _, err := db.ExecContext(ctx, schema); err != nil {

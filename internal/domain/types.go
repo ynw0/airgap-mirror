@@ -232,6 +232,7 @@ type DownloadEntryProgress struct {
 	Downloaded   int64               `json:"downloaded"`
 	ETag         string              `json:"etag,omitempty"`
 	LastModified string              `json:"lastModified,omitempty"`
+	UpstreamURL  string              `json:"upstreamUrl,omitempty"`
 	ErrorText    string              `json:"errorText,omitempty"`
 }
 type PackEntry struct {

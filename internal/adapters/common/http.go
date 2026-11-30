@@ -35,15 +35,15 @@ func (c *idleConn) Write(b []byte) (int, error) {
 	return c.Conn.Write(b)
 }
 
-func dialIPv4(ctx context.Context, network, addr string) (net.Conn, error) {
-	d := net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second}
+func dialIPv4(ctx context.Context, network, addr string, connect, idle time.Duration) (net.Conn, error) {
+	d := net.Dialer{Timeout: connect, KeepAlive: 30 * time.Second}
 	switch network {
 	case "tcp", "tcp4", "tcp6":
 		c, err := d.DialContext(ctx, "tcp4", addr)
 		if err != nil {
 			return nil, err
 		}
-		return &idleConn{Conn: c, idle: idleTimeout}, nil
+		return &idleConn{Conn: c, idle: idle}, nil
 	default:
 		return d.DialContext(ctx, network, addr)
 	}
@@ -51,15 +51,26 @@ func dialIPv4(ctx context.Context, network, addr string) (net.Conn, error) {
 
 // NewHTTPClient 供公网 Analyze/Download 使用。国内镜像 IPv6 会长时间挂死后 RST，只走 IPv4；HTTP/2 长传更容易 TLS MAC 失败。
 func NewHTTPClient() *http.Client {
+	return newHTTPClient(20*time.Second, idleTimeout)
+}
+
+// NewHTTPClientWithTimeout 限制连接、响应等待和传输空闲时间。
+func NewHTTPClientWithTimeout(timeout time.Duration) *http.Client {
+	return newHTTPClient(timeout, timeout)
+}
+
+func newHTTPClient(connect, idle time.Duration) *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			DialContext:           dialIPv4,
+			Proxy: http.ProxyFromEnvironment,
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				return dialIPv4(ctx, network, addr, connect, idle)
+			},
 			ForceAttemptHTTP2:     false,
 			MaxIdleConns:          32,
 			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   20 * time.Second,
-			ResponseHeaderTimeout: 60 * time.Second,
+			TLSHandshakeTimeout:   connect,
+			ResponseHeaderTimeout: idle,
 			ExpectContinueTimeout: 1 * time.Second,
 		},
 	}

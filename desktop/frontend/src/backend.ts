@@ -29,6 +29,7 @@ type AppBridge = {
   ListCapsules(): Promise<StateCapsule[]>
   ProbeSource(capsuleID: string, sourceID: string, upstreamURL: string, indexURL: string): Promise<UpstreamState>
   CancelLocalEpoch(epochID: string): Promise<void>
+  DeleteLocalEpoch(epochID: string): Promise<void>
   AnalyzeSource(capsuleID: string, sourceID: string, opts: AnalyzeOptions): Promise<SyncPlan>
   ListEpochs(capsuleID: string, sourceID: string): Promise<Epoch[]>
   ResumeEpoch(epochID: string): Promise<EpochView>

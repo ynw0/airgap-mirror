@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { app, onEvent } from '../backend'
+import { canCancelDownload, DownloadHistory } from '../components/DownloadHistory'
 import { sourceConfig, upstreamChoices } from '../upstreamPresets'
 import { errorText, formatBytes, formatCount, formatDate, shortID, statusLabel } from '../format'
 import type { Batch, BatchDownloadProgress, Epoch, EpochView, StateCapsule, SyncPlan, UpstreamState } from '../types'
@@ -8,6 +9,8 @@ type Props = { capsules: StateCapsule[]; onCapsules: (items: StateCapsule[]) => 
 
 const GIB = 1024 ** 3
 const PAGE_SIZE = 36
+const closedTask = (task: Epoch) => ['COMPLETE', 'FAILED', 'CANCELLED'].includes(task.status)
+type OnlineAddress = { upstream: string; index: string; mirrors: string; timeout: number; retries: number }
 function duration(seconds: number) { if (!Number.isFinite(seconds) || seconds < 0) return '—'; if (seconds < 60) return `${Math.ceil(seconds)} 秒`; if (seconds < 3600) return `${Math.ceil(seconds / 60)} 分钟`; if (seconds < 86400) return `${(seconds / 3600).toFixed(1)} 小时`; return `${(seconds / 86400).toFixed(1)} 天` }
 
 export function InternetSyncPage({ capsules, onCapsules }: Props) {
@@ -41,13 +44,15 @@ export function InternetSyncPage({ capsules, onCapsules }: Props) {
   const choices = selectedSource ? upstreamChoices(selectedSource) : []
   const legacyURL = selectedSource?.upstreamUrl ?? ''
   const legacyIndex = selectedSource ? String(sourceConfig(selectedSource).indexUrl ?? '') : ''
-  const [onlineAddresses, setOnlineAddresses] = useState<Record<string, {upstream: string; index: string}>>({})
-  const address = onlineAddresses[historyKey] ?? {upstream: choices[0]?.[1] ?? '', index: ''}
+  const [onlineAddresses, setOnlineAddresses] = useState<Record<string, OnlineAddress>>({})
+  const address = onlineAddresses[historyKey] ?? {upstream: choices[0]?.[1] ?? '', index: '', mirrors: '', timeout: 30, retries: 1}
+  const mirrors = address.mirrors.split('\n').map(value => value.trim()).filter(Boolean)
   const isGenericMaven = selectedSource?.provider === 'maven-generic'
   const validAddress = (raw: string) => { try { const u = new URL(raw.trim()); return ['http:', 'https:'].includes(u.protocol) && !!u.hostname && !u.username && !u.password && !u.hash } catch { return false } }
   const addressesReady = validAddress(address.upstream) && (!isGenericMaven || validAddress(address.index))
-  const hasOpenEpoch = !!(epochView && !['COMPLETE', 'FAILED', 'CANCELLED'].includes(epochView.epoch.status))
-  function changeAddress(next: {upstream: string; index: string}) {
+  const selectedTaskOpen = !!epochView && !closedTask(epochView.epoch)
+  const hasOpenEpoch = selectedTaskOpen || history.some(task => !closedTask(task))
+  function changeAddress(next: OnlineAddress) {
     setOnlineAddresses(prev => ({ ...prev, [historyKey]: next }))
     setProbe(null); setPlan(null); setMessage('')
   }
@@ -69,7 +74,7 @@ export function InternetSyncPage({ capsules, onCapsules }: Props) {
     app().ListEpochs(capsuleID, sourceID).then(async items => {
       if (cancelled) return
       setHistory(items ?? [])
-      const unfinished = (items ?? []).find(e => !['COMPLETE', 'FAILED', 'CANCELLED'].includes(e.status))
+      const unfinished = (items ?? []).find(task => !closedTask(task))
       if (unfinished) {
         const view = await app().ResumeEpoch(unfinished.id)
         if (!cancelled) {
@@ -125,33 +130,46 @@ export function InternetSyncPage({ capsules, onCapsules }: Props) {
   }
   async function analyze() {
     if (!historyReady || locked || !addressesReady || hasOpenEpoch) return
+    if (!Number.isInteger(address.timeout) || address.timeout < 1 || address.timeout > 600 ||
+        !Number.isInteger(address.retries) || address.retries < 0 || address.retries > 10) {
+      setMessage('单地址超时须为 1–600 秒，重试次数须为 0–10。')
+      return
+    }
+    if (mirrors.some(url => !validAddress(url))) { setMessage('备用镜像须使用有效的 HTTP 或 HTTPS 文件根地址。'); return }
     if (!Number.isSafeInteger(batchGiB) || !Number.isSafeInteger(packGiB) || batchGiB < 1 || packGiB < 1 || packGiB > batchGiB || !Number.isSafeInteger(batchGiB * GIB)) { setMessage('请输入大于 0 的整数。单个文件包的目标大小不能超过每批的目标大小。'); return }
     setBusy(true); setPendingAction('analyze'); setMessage('')
     try {
-      const result = await app().AnalyzeSource(capsuleID, sourceID, { maxBatchBytes: Math.round(batchGiB * GIB), targetPackBytes: Math.round(packGiB * GIB), pageSize: 1000, upstreamUrl: address.upstream.trim(), indexUrl: address.index.trim() })
+      const result = await app().AnalyzeSource(capsuleID, sourceID, {
+        maxBatchBytes: Math.round(batchGiB * GIB), targetPackBytes: Math.round(packGiB * GIB), pageSize: 1000,
+        upstreamUrl: address.upstream.trim(), indexUrl: address.index.trim(),
+        mirrorUrls: mirrors, timeoutSeconds: address.timeout, retries: address.retries,
+      })
       setPlan(result)
       setEpochView(result.noChanges ? null : { epoch: result.plan.epoch, batches: result.batches })
-      setHistory(await app().ListEpochs(capsuleID, sourceID))
+      await refreshHistory()
       setMessage(result.noChanges ? '这次没有新文件需要下载。' : `本次更新分为 ${result.batches.length} 批。请选择保存位置，再逐批下载。`)
     } catch (e) { setMessage(errorText(e)) } finally { setBusy(false); setPendingAction('') }
   }
   async function resume(epochID: string) {
     setBusy(true); setMessage('')
-    try { const next = await app().ResumeEpoch(epochID); setPlan(null); setProbe(null); setEpochView(next); setMessage('已打开这次下载任务。未完成的批次可以继续下载。') } catch (e) { setMessage(errorText(e)) } finally { setBusy(false) }
+    try { const next = await app().ResumeEpoch(epochID); setPlan(null); setProbe(null); setEpochView(next); setMessage('') } catch (e) { setMessage(errorText(e)) } finally { setBusy(false) }
   }
   async function chooseDestination() {
     try { const value = await app().PickDownloadDirectory(); if (value) setDestination(value) }
     catch (e) { setMessage('无法选择保存目录：' + errorText(e)) }
   }
-  async function discardEmptyEpoch() {
-    if (!epochView || locked || !window.confirm('放弃这次空任务？之后可以重新查看需要下载的更新。')) return
+  async function refreshHistory() {
+    setHistory(await app().ListEpochs(capsuleID, sourceID) ?? [])
+  }
+  async function changeTask(task: Epoch, remove: boolean) {
+    if (locked || !window.confirm(remove ? '删除这条任务记录？磁盘上的下载文件将保留。' : '取消此下载任务？磁盘上的下载文件将保留。')) return
     setBusy(true)
     try {
-      await app().CancelLocalEpoch(epochView.epoch.id)
-      setEpochView(null)
-      setPlan(null)
-      setHistory(await app().ListEpochs(capsuleID, sourceID))
-      setMessage('已放弃空任务。请点击“查看需要下载的更新”。')
+      if (remove) await app().DeleteLocalEpoch(task.id)
+      else await app().CancelLocalEpoch(task.id)
+      if (epochView?.epoch.id === task.id) { setEpochView(null); setPlan(null) }
+      setMessage(remove ? '已删除下载任务记录。' : '已取消下载任务。')
+      await refreshHistory()
     } catch (e) { setMessage(errorText(e)) } finally { setBusy(false) }
   }
   async function refreshBatchProgress(batchID: string, manual = false) {
@@ -188,6 +206,7 @@ export function InternetSyncPage({ capsules, onCapsules }: Props) {
       const bundle = await (replace ? app().RedownloadBatch(batch.id, target, concurrency) : app().DownloadBatch(batch.id, target, concurrency))
       setMessage(`第 ${batch.sequence} 批下载完成。保存位置：${bundle.path}。回到内网后，在“离线导入”中选择这个文件夹。`)
       setEpochView(await app().ResumeEpoch(batch.epochId))
+      await refreshHistory()
     }
     catch (e) { setDownloadErrors(prev => ({ ...prev, [batch.id]: errorText(e) })) }
     finally { await refreshBatchProgress(batch.id); setRunning(prev => { const n = new Set(prev); n.delete(batch.id); return n }) }
@@ -225,7 +244,7 @@ export function InternetSyncPage({ capsules, onCapsules }: Props) {
     {message && <div className="notice" role="status" aria-live="polite">{message}</div>}
     <div className="card sync-selector">
       <div className="sync-source-fields">
-      <label>已打开的状态文件<select disabled={locked} value={capsuleID} onChange={e => setCapsuleID(e.target.value)}><option value="">先打开状态文件</option>{capsules.map(c => <option key={c.id} value={c.id}>{shortID(c.id)} · {formatDate(c.exportedAt)}</option>)}</select></label>
+      <label>状态文件<select disabled={locked} value={capsuleID} onChange={e => setCapsuleID(e.target.value)}><option value="">选择状态文件</option>{capsules.map(c => <option key={c.id} value={c.id}>{shortID(c.id)} · {formatDate(c.exportedAt)}</option>)}</select></label>
       <label>软件源<select disabled={locked} value={sourceID} onChange={e => { setSourceID(e.target.value); setProbe(null); setPlan(null); setEpochView(null); setHistory([]); setMessage('') }}><option value="">选择要更新的软件源</option>{capsule?.sources.map(s => <option key={s.source.id} value={s.source.id}>{s.source.name}（{s.source.type}）{s.source.enabled ? '' : ' · 已停用'}</option>)}</select></label>
       </div>
       {selectedSource && <div className="sync-upstream">
@@ -247,6 +266,10 @@ export function InternetSyncPage({ capsules, onCapsules }: Props) {
       </div>}
       <div className="sync-actions">
       <details className="advanced-options"><summary>高级选项（默认无需修改）</summary><div className="form-grid">
+        <label className="span-2">备用下载地址<textarea rows={3} disabled={locked || hasOpenEpoch} value={address.mirrors} onChange={e => changeAddress({...address, mirrors: e.target.value})} placeholder="每行一个文件根地址，按从上到下的顺序尝试" /></label>
+        {selectedSource?.type === 'pypi' && <p className="small span-2">请填写可以访问 packages/ 的文件根地址。</p>}
+        <label>单地址超时（秒）<input type="number" min="1" max="600" disabled={locked || hasOpenEpoch} value={address.timeout} onChange={e => changeAddress({...address, timeout: Number(e.target.value)})} /></label>
+        <label>单地址重试次数<input type="number" min="0" max="10" disabled={locked || hasOpenEpoch} value={address.retries} onChange={e => changeAddress({...address, retries: Number(e.target.value)})} /></label>
         <label>每批目标大小 (GiB)<input type="number" min="1" step="1" disabled={locked} value={batchGiB} onChange={e => setBatchGiB(Number(e.target.value))} /></label>
         <label>每个文件包的目标大小 (GiB)<input type="number" min="1" step="1" disabled={locked} value={packGiB} onChange={e => setPackGiB(Number(e.target.value))} /></label>
       </div><p className="small">默认每批约 8 GiB，每个文件包约 1 GiB。如果单个文件较大，实际大小可能超过设定值。</p></details>
@@ -255,7 +278,7 @@ export function InternetSyncPage({ capsules, onCapsules }: Props) {
     </div>
 
     {pendingAction === 'analyze' && <div className="card guidance" role="status">正在读取上游索引，并与内网状态文件中的记录比较。软件源较大时可能需要较长时间。</div>}
-    {validSource && !historyReady && <div className="card guidance"><p>{historyState.key === historyKey && historyState.error ? '无法读取以前的下载任务。可以查看上游状态，但请先重新读取任务，再开始下载或分析更新。' : '正在查找这个软件源以前的下载任务……'}</p>{historyState.key === historyKey && historyState.error && <p className="error-detail">{historyState.error}</p>}<button disabled={locked} onClick={() => setHistoryRetry(n => n + 1)}>重新读取任务</button></div>}
+    {validSource && !historyReady && <div className="card guidance"><p>{historyState.key === historyKey && historyState.error ? '无法读取历史下载任务。可以查看上游状态，但请先重新读取任务，再开始下载或分析更新。' : '正在查找这个软件源历史下载任务……'}</p>{historyState.key === historyKey && historyState.error && <p className="error-detail">{historyState.error}</p>}<button disabled={locked} onClick={() => setHistoryRetry(n => n + 1)}>重新读取任务</button></div>}
     {(probe || plan) && <div className="metrics-grid">
       <div className="metric"><span>内网当前版本</span><strong>{plan?.state.liveCursor.kind ?? capsule?.sources.find(x => x.source.id === sourceID)?.state.liveCursor.kind ?? '—'}</strong><small>{plan?.state.liveCursor.value ?? capsule?.sources.find(x => x.source.id === sourceID)?.state.liveCursor.value ?? '—'}</small></div>
       <div className="metric"><span>目标版本</span><strong>{plan?.plan.epoch.targetCursor.kind ?? probe?.cursor.kind ?? '—'}</strong><small>{plan?.plan.epoch.targetCursor.value ?? probe?.cursor.value ?? '—'}</small></div>
@@ -266,18 +289,20 @@ export function InternetSyncPage({ capsules, onCapsules }: Props) {
     {epochView && !['COMPLETE', 'FAILED', 'CANCELLED'].includes(epochView.epoch.status) && <div className="card">
       <strong>{epochView.epoch.status === 'TRANSFERRING' ? '下载完成，可以带回内网导入' : '本次下载任务'}</strong>
       <p>这次共 {epochView.batches.length} 批。未完成的批次可以直接继续下载，不用重新分析更新。</p>
-      {['PLANNED', 'DOWNLOADING'].includes(epochView.epoch.status) &&
-        <button disabled={locked || !historyReady} onClick={discardEmptyEpoch}>放弃空任务</button>}
+      {canCancelDownload(epochView.epoch) &&
+        <button className="danger-ghost" disabled={locked || !historyReady} onClick={() => changeTask(epochView.epoch, false)}>取消任务</button>}
     </div>}
     <div className="card sync-download-card">
       <div className="sync-download-header"><h3>下载保存位置</h3><div className="sync-destination-row"><input disabled={locked} value={destination} onChange={e => setDestination(e.target.value)} aria-label="下载保存位置" placeholder="选择移动硬盘或其他保存位置" /><button disabled={locked} onClick={chooseDestination}>浏览</button><details className="advanced-options compact-options"><summary>高级</summary><label className="inline-label">同时下载的文件数<input type="number" min="1" max="16" disabled={locked} value={concurrency} onChange={e => setConcurrency(Number(e.target.value))} /></label></details></div></div>
       {batches.length > 0 && <><div className="batch-overview"><div><span>全部批次</span><strong>{formatCount(batches.length)}</strong></div><div><span>已下载或导入</span><strong>{formatCount(finishedCount)}</strong></div><div><span>尚未完成</span><strong>{formatCount(batches.length - finishedCount)}</strong></div><div><span>失败批次</span><strong>{formatCount(failedCount)}</strong></div></div><div className="batch-toolbar"><label>筛选批次<select value={batchFilter} onChange={e => { setBatchFilter(e.target.value); setBatchPage(1) }}><option value="all">全部批次</option><option value="pending">尚未完成</option><option value="finished">已下载或导入</option><option value="failed">失败批次</option></select></label><span>显示 {filteredBatches.length ? (page - 1) * PAGE_SIZE + 1 : 0}–{Math.min(page * PAGE_SIZE, filteredBatches.length)} / {formatCount(filteredBatches.length)} 批</span></div></>}
       {batches.length ? <><div className="batch-grid">{visibleBatches.map(batch => {
         const p = progress[batch.id]; const total = p?.totalBytes ?? batch.plannedBytes; const state = p?.batch.status ?? batch.status; const finished = ['READY', 'IMPORTED'].includes(state); const done = p?.downloadedBytes ?? (finished ? total : 0); const pct = finished ? 100 : total ? Math.min(100, Math.max(0, done / total * 100)) : 0; const active = running.has(batch.id); const label = !active && state === 'DOWNLOADING' ? '等待继续下载' : !active && state === 'VERIFYING' ? '等待继续校验和打包' : statusLabel(state); const rate = active ? rates[batch.id] ?? 0 : 0; const savedProgressUnknown = !p && !finished && ['DOWNLOADING', 'VERIFYING'].includes(state)
-        return <article className="batch-card" key={batch.id}><div className="batch-head"><div><strong>第 {batch.sequence} 批</strong><small>{shortID(batch.id)}</small></div><span className={`status status-${state.toLowerCase()}`}>{label}</span></div><div className="batch-stats"><span>{formatBytes(batch.plannedBytes)}</span><span>{formatCount(batch.objectCount)} 个文件</span><span>{batch.packCount} 个文件包</span></div><div className="progress" role="progressbar" aria-label={`第 ${batch.sequence} 批下载进度`} aria-valuenow={savedProgressUnknown ? undefined : Math.round(pct)} aria-valuemin={0} aria-valuemax={100}><div style={{width: `${pct}%`}} /></div><small>{savedProgressUnknown ? '尚未获取已保存的下载进度' : `${formatBytes(done)} / ${formatBytes(total)} · ${pct.toFixed(1)}%`}{p ? ` · ${p.verifiedEntries}/${p.totalEntries} 个文件已检查` : ''}</small>{active && <div className="batch-telemetry"><span>{rate > 0 ? `${formatBytes(rate)}/s` : '暂时没有新的下载进度'}</span><span>{rate > 0 && total > done ? `预计剩余 ${duration((total - done) / rate)}` : '暂时无法估算剩余时间'}</span></div>}{downloadErrors[batch.id] && <p className="error-detail" role="alert">下载已停止：{downloadErrors[batch.id]}</p>}{(p?.batch.errorText || batch.errorText) && <details className="advanced-options"><summary>查看错误详情</summary><p className="error-detail">{p?.batch.errorText || batch.errorText}</p></details>}<div className="button-row"><button onClick={() => refreshBatchProgress(batch.id, true)}>刷新</button>{active ? <button onClick={() => pause(batch.id)}>暂停</button> : (p?.batch.status ?? batch.status) === 'READY' ? <button disabled={!historyReady || locked} onClick={() => redownload(batch)}>重新下载这一批</button> : <button className="primary" disabled={!hasOpenEpoch || !historyReady || locked || !['PLANNED', 'DOWNLOADING', 'VERIFYING'].includes(state)} onClick={() => download(batch)}>{state === 'DOWNLOADING' ? '继续下载' : state === 'VERIFYING' ? '继续校验和打包' : state === 'PLANNED' ? '开始下载' : state === 'IMPORTED' ? '已导入' : '无法下载'}</button>}</div></article>
+        return <article className="batch-card" key={batch.id}><div className="batch-head"><div><strong>第 {batch.sequence} 批</strong><small>{shortID(batch.id)}</small></div><span className={`status status-${state.toLowerCase()}`}>{label}</span></div><div className="batch-stats"><span>{formatBytes(batch.plannedBytes)}</span><span>{formatCount(batch.objectCount)} 个文件</span><span>{batch.packCount} 个文件包</span></div><div className="progress" role="progressbar" aria-label={`第 ${batch.sequence} 批下载进度`} aria-valuenow={savedProgressUnknown ? undefined : Math.round(pct)} aria-valuemin={0} aria-valuemax={100}><div style={{width: `${pct}%`}} /></div><small>{savedProgressUnknown ? '尚未获取已保存的下载进度' : `${formatBytes(done)} / ${formatBytes(total)} · ${pct.toFixed(1)}%`}{p ? ` · ${p.verifiedEntries}/${p.totalEntries} 个文件已检查` : ''}</small>{active && <div className="batch-telemetry"><span>{rate > 0 ? `${formatBytes(rate)}/s` : '暂时没有新的下载进度'}</span><span>{rate > 0 && total > done ? `预计剩余 ${duration((total - done) / rate)}` : '暂时无法估算剩余时间'}</span></div>}{downloadErrors[batch.id] && <p className="error-detail" role="alert">下载已停止：{downloadErrors[batch.id]}</p>}{(p?.batch.errorText || batch.errorText) && <details className="advanced-options"><summary>查看错误详情</summary><p className="error-detail">{p?.batch.errorText || batch.errorText}</p></details>}<div className="button-row"><button onClick={() => refreshBatchProgress(batch.id, true)}>刷新</button>{active ? <button onClick={() => pause(batch.id)}>暂停</button> : (p?.batch.status ?? batch.status) === 'READY' ? <button disabled={!selectedTaskOpen || !historyReady || locked} onClick={() => redownload(batch)}>重新下载这一批</button> : <button className="primary" disabled={!selectedTaskOpen || !historyReady || locked || !['PLANNED', 'DOWNLOADING', 'VERIFYING'].includes(state)} onClick={() => download(batch)}>{state === 'DOWNLOADING' ? '继续下载' : state === 'VERIFYING' ? '继续校验和打包' : state === 'PLANNED' ? '开始下载' : state === 'IMPORTED' ? '已导入' : '无法下载'}</button>}</div></article>
       })}</div>{!filteredBatches.length && <p className="empty">没有符合条件的批次。</p>}{maxPage > 1 && <div className="batch-pagination"><button disabled={page <= 1} onClick={() => setBatchPage(page - 1)}>上一页</button><span>第 {page} / {maxPage} 页</span><button disabled={page >= maxPage} onClick={() => setBatchPage(page + 1)}>下一页</button></div>}<p className="small telemetry-note">下载速度和剩余时间仅供参考，不包括校验和打包所需的时间。</p></> : <p className="empty sync-empty">{validSource ? '选择公网下载地址后，点击“查看需要下载的更新”。' : '打开状态文件并选择软件源后，即可检查更新。'}</p>}
     </div>
 
-    <details className="secondary-section"><summary>以前的下载任务</summary><div className="secondary-section-body"><div className="card table-card"><div className="card-title"><span>以前的下载任务</span><button disabled={!historyReady || locked} onClick={async () => { try { setHistory(await app().ListEpochs(capsuleID, sourceID)) } catch (e) { setMessage(errorText(e)) } }}>刷新</button></div><div className="table-wrap"><table><thead><tr><th>任务编号</th><th>状态</th><th>版本变化</th><th>数据量</th><th>批次</th><th>创建时间</th><th></th></tr></thead><tbody>{history.length ? history.map(e => <tr key={e.id}><td><code>{shortID(e.id)}</code></td><td><span className={`status status-${e.status.toLowerCase()}`}>{statusLabel(e.status)}</span></td><td><small className="mono clip">{e.baseCursor.value} → {e.targetCursor.value}</small></td><td>{formatBytes(e.totalBytes)}<small>{formatCount(e.totalObjects)} 个文件</small></td><td>{e.totalBatches}</td><td>{formatDate(e.createdAt)}</td><td><button disabled={locked} onClick={() => resume(e.id)}>查看任务</button></td></tr>) : <tr><td colSpan={7} className="empty">还没有以前的下载任务。</td></tr>}</tbody></table></div></div></div></details>
+    <DownloadHistory tasks={history} disabled={!historyReady || locked}
+      refresh={() => void refreshHistory().catch(e => setMessage(errorText(e)))}
+      open={task => void resume(task.id)} change={changeTask} />
   </section>
 }

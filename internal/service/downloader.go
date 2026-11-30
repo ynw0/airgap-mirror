@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/ynw0/airgap-mirror/internal/domain"
 	"github.com/ynw0/airgap-mirror/internal/integrity"
@@ -27,6 +27,7 @@ type Downloader struct {
 	Fetcher       ports.ArtifactFetcher
 	Concurrency   int
 	ProgressEvery int64
+	Policy        domain.DownloadPolicy
 }
 
 func (d Downloader) DownloadBatch(ctx context.Context, bid, out string) error {
@@ -282,36 +283,20 @@ func (d Downloader) downloadArtifact(ctx context.Context, a domain.Artifact, tmp
 		if e == nil && size == a.Size && (a.SHA256 == "" || sha == strings.ToLower(a.SHA256)) {
 			return sha, size, nil
 		}
-		if e = os.Remove(tmp); e != nil && !os.IsNotExist(e) {
+		if st, e = d.resetPartial(ctx, a.ID, tmp); e != nil {
 			return "", 0, e
 		}
-		off = 0
 	}
-	var last error
-	for attempt := 0; attempt < 8; attempt++ {
-		sha, size, err := d.fetchArtifact(ctx, a, tmp, st)
-		if err == nil {
-			return sha, size, nil
-		}
-		last = err
-		if ctx.Err() != nil || !transientFetchErr(err) {
-			return "", size, err
-		}
-		select {
-		case <-ctx.Done():
-			return "", 0, ctx.Err()
-		case <-time.After(time.Duration(attempt+1) * 2 * time.Second):
-		}
-	}
-	return "", 0, last
+	return d.fetchFromMirrors(ctx, a, tmp, st)
 }
 
 func (d Downloader) fetchArtifact(ctx context.Context, a domain.Artifact, tmp string, st domain.DownloadEntryProgress) (string, int64, error) {
 	var off int64
 	if info, e := os.Stat(tmp); e == nil {
 		off = info.Size()
+	} else if !os.IsNotExist(e) {
+		return "", 0, e
 	}
-	// 部分文件的实际大小才是续传起点；进度表可能在写库失败时与磁盘不一致。
 	f, e := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if e != nil {
 		return "", 0, e
@@ -319,11 +304,11 @@ func (d Downloader) fetchArtifact(ctx context.Context, a domain.Artifact, tmp st
 	defer f.Close()
 	r, e := d.Fetcher.Open(ctx, ports.FetchRequest{URL: a.UpstreamURL, Offset: off, ETag: st.ETag, LastModified: st.LastModified})
 	if e != nil {
-		return "", off, e
+		return "", off, &mirrorFailure{cause: e, retry: transientFetchErr(e), reset: errors.Is(e, errResumeRejected)}
 	}
 	defer r.Body.Close()
 	if r.StatusCode < 200 || r.StatusCode >= 300 {
-		return "", off, fmt.Errorf("%s: http %d", a.UpstreamURL, r.StatusCode)
+		return "", off, &mirrorFailure{cause: fmt.Errorf("HTTP %d", r.StatusCode), retry: r.StatusCode == http.StatusTooManyRequests || r.StatusCode == http.StatusRequestTimeout || r.StatusCode >= 500}
 	}
 	buf := make([]byte, 4<<20)
 	written := off
@@ -332,6 +317,12 @@ func (d Downloader) fetchArtifact(ctx context.Context, a domain.Artifact, tmp st
 		step = 64 << 20
 	}
 	next := written + step
+	persist := func() error {
+		if e := f.Sync(); e != nil {
+			return e
+		}
+		return d.Progress.MarkEntryState(ctx, domain.DownloadEntryProgress{EntryID: a.ID, Status: domain.DownloadDownloading, Downloaded: written, ETag: r.ETag, LastModified: r.LastModified, UpstreamURL: a.UpstreamURL})
+	}
 	for {
 		n, x := r.Body.Read(buf)
 		if n > 0 {
@@ -341,10 +332,7 @@ func (d Downloader) fetchArtifact(ctx context.Context, a domain.Artifact, tmp st
 			written += int64(n)
 			if written >= next {
 				// Persist the file before claiming that this offset is recoverable.
-				if e = f.Sync(); e != nil {
-					return "", written, e
-				}
-				if e = d.Progress.MarkEntryState(ctx, domain.DownloadEntryProgress{EntryID: a.ID, Status: domain.DownloadDownloading, Downloaded: written, ETag: r.ETag, LastModified: r.LastModified}); e != nil {
+				if e = persist(); e != nil {
 					return "", written, e
 				}
 				next = written + step
@@ -354,18 +342,26 @@ func (d Downloader) fetchArtifact(ctx context.Context, a domain.Artifact, tmp st
 			break
 		}
 		if x != nil {
-			return "", written, x
+			if written > off && ctx.Err() == nil {
+				if e = persist(); e != nil {
+					return "", written, e
+				}
+			}
+			return "", written, &mirrorFailure{cause: x, retry: transientFetchErr(x)}
 		}
 	}
-	if a.Size > 0 && written != a.Size {
-		return "", written, fmt.Errorf("size mismatch")
+	if (a.Size > 0 || d.Policy.TimeoutSeconds != 0) && written != a.Size {
+		return "", written, &mirrorFailure{cause: fmt.Errorf("文件大小不符（需要 %d 字节，收到 %d 字节）", a.Size, written), reset: true}
 	}
 	sha, _, e := verifyFile(tmp, a.UpstreamIntegrity)
 	if e != nil {
+		if errors.Is(e, integrity.ErrUpstreamMismatch) {
+			return "", written, &mirrorFailure{cause: e, reset: true}
+		}
 		return "", written, e
 	}
 	if a.SHA256 != "" && sha != strings.ToLower(a.SHA256) {
-		return "", written, fmt.Errorf("sha256 mismatch")
+		return "", written, &mirrorFailure{cause: errors.New("SHA-256 校验失败"), reset: true}
 	}
 	return sha, written, nil
 }
@@ -379,6 +375,7 @@ func transientFetchErr(err error) bool {
 	for _, p := range []string{
 		"tls: bad record mac",
 		"connection reset",
+		"connection refused",
 		"forcibly closed",
 		"unexpected eof",
 		"i/o timeout",

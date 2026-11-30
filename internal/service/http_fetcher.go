@@ -2,8 +2,8 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +13,8 @@ import (
 )
 
 type HTTPFetcher struct{ Client *http.Client }
+
+var errResumeRejected = errors.New("upstream ignored range resume")
 
 func (f HTTPFetcher) Open(ctx context.Context, r ports.FetchRequest) (ports.FetchResponse, error) {
 	var o ports.FetchResponse
@@ -37,22 +39,21 @@ func (f HTTPFetcher) Open(ctx context.Context, r ports.FetchRequest) (ports.Fetc
 	if e != nil {
 		return o, e
 	}
-	if r.Offset > 0 && x.StatusCode != http.StatusPartialContent {
-		body, _ := io.ReadAll(io.LimitReader(x.Body, 256))
+	if r.Offset > 0 && (x.StatusCode == http.StatusRequestedRangeNotSatisfiable || (x.StatusCode >= 200 && x.StatusCode < 300 && x.StatusCode != http.StatusPartialContent)) {
 		x.Body.Close()
-		return o, fmt.Errorf("%s: upstream ignored range resume: http %d: %s", r.URL, x.StatusCode, strings.TrimSpace(string(body)))
+		return o, fmt.Errorf("%w: HTTP %d", errResumeRejected, x.StatusCode)
 	}
 	o = ports.FetchResponse{Body: x.Body, StatusCode: x.StatusCode, ContentLength: x.ContentLength, ETag: x.Header.Get("ETag"), LastModified: x.Header.Get("Last-Modified"), AcceptRanges: strings.EqualFold(x.Header.Get("Accept-Ranges"), "bytes") || x.StatusCode == 206}
-	if r.Offset > 0 {
+	if r.Offset > 0 && x.StatusCode == http.StatusPartialContent {
 		cr := x.Header.Get("Content-Range")
 		if cr == "" || !strings.HasPrefix(cr, "bytes "+strconv.FormatInt(r.Offset, 10)+"-") {
 			x.Body.Close()
-			return ports.FetchResponse{}, fmt.Errorf("unexpected content-range %q", cr)
+			return ports.FetchResponse{}, fmt.Errorf("%w: unexpected content-range %q", errResumeRejected, cr)
 		}
 		// Range responses must still identify the same entity as the checkpoint.
 		if r.ETag != "" && x.Header.Get("ETag") != "" && x.Header.Get("ETag") != r.ETag {
 			x.Body.Close()
-			return ports.FetchResponse{}, fmt.Errorf("upstream etag changed during range resume")
+			return ports.FetchResponse{}, fmt.Errorf("%w: etag changed", errResumeRejected)
 		}
 	}
 	return o, nil

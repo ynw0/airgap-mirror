@@ -14,8 +14,28 @@ type ClientStore struct{ DB *sql.DB }
 
 func NewClientStore(db *sql.DB) *ClientStore { return &ClientStore{DB: db} }
 func (c *ClientStore) Begin(ctx context.Context, e domain.Epoch, cid string) error {
-	_, x := c.DB.ExecContext(ctx, `INSERT INTO download_epochs(id,capsule_id,source_id,base_cursor_kind,base_cursor_value,target_cursor_kind,target_cursor_value,status,total_bytes,total_objects,total_batches,publish_unit_count,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, e.ID, cid, e.SourceID, e.BaseCursor.Kind, e.BaseCursor.Value, e.TargetCursor.Kind, e.TargetCursor.Value, e.Status, e.TotalBytes, e.TotalObjects, e.TotalBatches, e.PublishUnitCount, timeString(e.CreatedAt))
-	return x
+	return c.BeginWithDownloadPolicy(ctx, e, cid, domain.DownloadPolicy{})
+}
+
+func (c *ClientStore) BeginWithDownloadPolicy(ctx context.Context, e domain.Epoch, cid string, policy domain.DownloadPolicy) error {
+	tx, err := c.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `INSERT INTO download_epochs(id,capsule_id,source_id,base_cursor_kind,base_cursor_value,target_cursor_kind,target_cursor_value,status,total_bytes,total_objects,total_batches,publish_unit_count,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, e.ID, cid, e.SourceID, e.BaseCursor.Kind, e.BaseCursor.Value, e.TargetCursor.Kind, e.TargetCursor.Value, e.Status, e.TotalBytes, e.TotalObjects, e.TotalBatches, e.PublishUnitCount, timeString(e.CreatedAt)); err != nil {
+		return err
+	}
+	if policy.TimeoutSeconds != 0 {
+		body, err := json.Marshal(policy)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO download_policies(epoch_id,policy_json) VALUES(?,?)`, e.ID, body); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 func (c *ClientStore) PutPublishUnit(ctx context.Context, u domain.PublishUnit) error {
 	if u.Required < 0 {
@@ -210,14 +230,14 @@ func (c *ClientStore) AddDownloadEntry(ctx context.Context, a domain.Artifact, b
 }
 func (c *ClientStore) EntryState(ctx context.Context, id string) (domain.DownloadEntryProgress, error) {
 	var v domain.DownloadEntryProgress
-	e := c.DB.QueryRowContext(ctx, `SELECT artifact_id,status,downloaded,etag,last_modified,error_text FROM download_entries WHERE artifact_id=?`, id).Scan(&v.EntryID, &v.Status, &v.Downloaded, &v.ETag, &v.LastModified, &v.ErrorText)
+	e := c.DB.QueryRowContext(ctx, `SELECT artifact_id,status,downloaded,etag,last_modified,error_text,upstream_url FROM download_entries WHERE artifact_id=?`, id).Scan(&v.EntryID, &v.Status, &v.Downloaded, &v.ETag, &v.LastModified, &v.ErrorText, &v.UpstreamURL)
 	if e != nil {
 		return v, mapNotFound(e)
 	}
 	return v, nil
 }
 func (c *ClientStore) MarkEntryState(ctx context.Context, v domain.DownloadEntryProgress) error {
-	_, e := c.DB.ExecContext(ctx, `UPDATE download_entries SET status=?,downloaded=?,etag=?,last_modified=?,error_text=? WHERE artifact_id=?`, v.Status, v.Downloaded, v.ETag, v.LastModified, v.ErrorText, v.EntryID)
+	_, e := c.DB.ExecContext(ctx, `UPDATE download_entries SET status=?,downloaded=?,etag=?,last_modified=?,error_text=?,upstream_url=? WHERE artifact_id=?`, v.Status, v.Downloaded, v.ETag, v.LastModified, v.ErrorText, v.UpstreamURL, v.EntryID)
 	return e
 }
 func (c *ClientStore) Reset(ctx context.Context, ns string) error {
@@ -232,44 +252,9 @@ func (c *ClientStore) Add(ctx context.Context, ns, key string) (bool, error) {
 	n, _ := r.RowsAffected()
 	return n == 1, nil
 }
-func (c *ClientStore) Walk(ctx context.Context, ns string, fn func(string) error) error {
-	rows, e := c.DB.QueryContext(ctx, `SELECT key FROM workset_keys WHERE namespace=? ORDER BY key`, ns)
-	if e != nil {
-		return e
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var k string
-		if e = rows.Scan(&k); e != nil {
-			return e
-		}
-		if e = fn(k); e != nil {
-			return e
-		}
-	}
-	return rows.Err()
-}
-
 func (c *ClientStore) Put(ctx context.Context, ns, key, value string) error {
 	_, e := c.DB.ExecContext(ctx, `INSERT INTO workset_keys(namespace,key,value) VALUES(?,?,?) ON CONFLICT(namespace,key) DO UPDATE SET value=excluded.value`, ns, key, value)
 	return e
-}
-func (c *ClientStore) WalkValues(ctx context.Context, ns string, fn func(string, string) error) error {
-	rows, e := c.DB.QueryContext(ctx, `SELECT key,value FROM workset_keys WHERE namespace=? ORDER BY key`, ns)
-	if e != nil {
-		return e
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var key, value string
-		if e = rows.Scan(&key, &value); e != nil {
-			return e
-		}
-		if e = fn(key, value); e != nil {
-			return e
-		}
-	}
-	return rows.Err()
 }
 func (c *ClientStore) StoreCapsule(ctx context.Context, cap domain.StateCapsule, path string, cats map[string]string) error {
 	b, e := json.Marshal(cap)
@@ -320,7 +305,7 @@ func (c *ClientStore) ResetReadyBatch(ctx context.Context, batchID string) error
 	if _, err = tx.ExecContext(ctx, `UPDATE download_packs SET status=?,size=0,sha256='',file_path='' WHERE batch_id=?`, domain.PackPlanned, batchID); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE download_entries SET status=?,downloaded=0,etag='',last_modified='',error_text='' WHERE batch_id=?`, domain.DownloadPending, batchID); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE download_entries SET status=?,downloaded=0,etag='',last_modified='',error_text='',upstream_url='' WHERE batch_id=?`, domain.DownloadPending, batchID); err != nil {
 		return err
 	}
 	if epochStatus == domain.EpochTransferring {
