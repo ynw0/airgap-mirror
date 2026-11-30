@@ -35,11 +35,24 @@ jobs:
           set -euo pipefail
           go mod tidy
           git diff --exit-code -- go.mod go.sum
-      - name: Build Go control plane
+      - name: Verify GnuPG is available for APT signature tests
+        run: gpg --version
+      - name: Test Go control plane without CGO
+        env:
+          CGO_ENABLED: '0'
+        run: go test ./internal/... ./cmd/...
+      - name: Detect Go data races in maintenance and storage
+        run: go test -race ./internal/service/... ./internal/storage/sqlite/... ./internal/client/... ./internal/server/...
+      - name: Build Go control plane without CGO
+        env:
+          CGO_ENABLED: '0'
         run: go build ./internal/... ./cmd/...
       - name: Verify deployment scripts
         shell: bash
-        run: bash -n scripts/install-agent.sh
+        run: |
+          bash -n scripts/install-agent.sh
+          bash -n internal/server/web/configure-agent.sh
+          bash -n internal/server/web/configure-apt-signing.sh
 
   windows:
     name: Windows Desktop
@@ -62,6 +75,26 @@ jobs:
           set -euo pipefail
           npm ci
           npm run build
+      - name: Check desktop download layout in Chromium
+        working-directory: desktop/frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-save --package-lock=false playwright@1.56.1
+          npx playwright install chromium
+          node tests/sync-layout.browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-layout-screenshots
+          path: desktop/frontend/layout-screenshots/
+          if-no-files-found: ignore
+      - name: Test APT verification without GnuPG on Windows
+        shell: bash
+        run: go test ./internal/adapters/apt -run 'TestBundledArchiveKeys|TestVerifyReleaseWithoutGnuPG'
+      - name: Test Windows report publication
+        shell: bash
+        run: go test ./desktop/report_publish_windows.go ./desktop/report_publish_test.go
       - name: Build Windows Wails executable
         shell: bash
         run: |

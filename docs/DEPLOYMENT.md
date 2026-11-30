@@ -73,7 +73,26 @@ sudo -u airgap-mirror env "$(cat /etc/airgap-mirror/agent.env)" \
   mirrorctl -url http://127.0.0.1:8787 sources
 ```
 
-浏览器打开 `http://127.0.0.1:8787/`，或经 Apache 打开 `https://repo.internal/mirror-control/`。页面使用同一 Bearer Token。填写仓库父目录后扫描：APT 按每个套件列出，PyPI 和 Maven 可以建源；Jenkins、Conda、Gradle 发行包只显示、不建源。上游地址、对外地址和签名私钥需要填写。确认建源后可以对该源清点。
+### 已安装 Agent 的升级
+
+先确认没有正在提交文件包、发布元数据或执行实际文件清理的任务。暂停可恢复的 PyPI 清点或检查任务，待其状态变为已暂停后，再停止服务。
+
+从新版发布包解压目录执行以下命令。备份目录应位于有足够空间的存储设备上，且不得位于待备份目录或软件仓库内。默认状态目录可能包含很大的清点数据库和未完成的上传文件，请先检查空间。若使用自定义路径，备份实际使用的配置、数据库、暂存目录和维护目录。
+
+```bash
+sudo systemctl stop airgap-mirror-agent
+backup="/srv/backup/airgap-mirror-$(date +%Y%m%d-%H%M%S)"
+sudo install -d -m 0700 "$backup"
+sudo cp -a /etc/airgap-mirror /var/lib/airgap-mirror "$backup/"
+sudo bash scripts/install-agent.sh
+sudo systemctl start airgap-mirror-agent
+sudo systemctl status airgap-mirror-agent --no-pager
+curl -fsS http://127.0.0.1:8787/api/v1/health
+```
+
+以上健康检查使用默认监听地址；若已自定义监听地址，请使用实际地址。任何一步失败时先排查，不要继续后面的命令。原 Token、监听配置和仓库路径保持不变，无需重新配置 Apache。启动后检查软件源、Catalog 版本、未完成任务，再继续原有工作。
+
+此备份只包含控制面状态，不包含软件仓库本体；不等同于仓库数据备份。升级后不要直接换回旧二进制文件运行新版数据库。若需要回退，先停止服务，核对升级后仓库是否发生变化，再恢复与旧版本匹配的备份及旧程序。
 
 ## 3. Apache2 集成
 
@@ -142,9 +161,9 @@ mirrorctl -url "$BASE" -token "$TOKEN" sources-delete <source-id>
 
 ### APT
 
-一个 Source 对应一个发行版套件的 publication set（例如 Debian `bookworm` 或 Ubuntu `jammy`）。发行版由 `upstreamUrl` 决定，版本由 `suite` 决定；没有单独的 distro 字段。`releaseMode` 只能是 `inrelease` 或 `detached`。`architectures`、`components`、`includeSource`、`signingKeyFile`、`gcOwnsPool` 全部必填；省略字段不等于全量镜像。`includeSource=true` 才同步 `Sources`/`.dsc`。`signingKeyFile` 是 Agent 主机上的绝对路径，指向无口令 OpenPGP 私钥；Create/Update 时 Agent 打开并解析该私钥，公网 Analyze 只校验路径语法。安全更新口袋是另一个 Source（另一套 `upstreamUrl` + `suite`）。
+一个 Source 对应一个发行版套件，例如 Debian `bookworm` 或 Ubuntu `jammy`。`suite` 为发行版代号，`releaseMode` 为 `inrelease` 或 `detached`。安全更新使用独立的软件源和套件。
 
-Analyze 按筛选生成子集 `Packages`/`Sources` 与 unsigned `Release`。发布时 Agent 用运营方私钥 clearsign 生成 `InRelease`（或 detached 的 `Release.gpg`）。内网 apt 源必须 `Signed-By` 指向对应公钥，不再使用上游签名。收窄筛选后已发布但不在新子集中的文件不会自动删除，需要显式 GC。
+Agent 发布前验证上游签名及其声明的套件文件。内网需要自管签名时，在管理页配置 APT 签名并在清点后执行签名，客户端的 `Signed-By` 使用对应公钥。
 
 `pool/` 在 Debian 仓库中可能跨多个 suite 共用，因此 physical GC **默认不管理 pool**。只有当该 Source 的整个 `pool/` 确认不存在其他 suite/Source/工具引用时，才可设置 `gcOwnsPool=true`。
 
@@ -163,11 +182,7 @@ curl -fsS -X POST "$BASE/api/v1/sources" \
     "config":{
       "suite":"bookworm",
       "releaseMode":"inrelease",
-      "gcOwnsPool":false,
-      "architectures":["amd64"],
-      "components":["main"],
-      "includeSource":false,
-      "signingKeyFile":"/etc/airgap-mirror/apt.key"
+      "gcOwnsPool":false
     }
   }'
 ```
@@ -187,11 +202,7 @@ curl -fsS -X POST "$BASE/api/v1/sources" \
     "config":{
       "suite":"jammy",
       "releaseMode":"inrelease",
-      "gcOwnsPool":false,
-      "architectures":["amd64"],
-      "components":["main","universe"],
-      "includeSource":false,
-      "signingKeyFile":"/etc/airgap-mirror/apt.key"
+      "gcOwnsPool":false
     }
   }'
 ```
@@ -205,16 +216,15 @@ deb [signed-by=/etc/apt/keyrings/airgap-mirror.gpg] https://repo.internal/apt/de
 deb [signed-by=/etc/apt/keyrings/airgap-mirror.gpg] https://repo.internal/apt/ubuntu jammy main universe
 ```
 
-安装运营方公钥（私钥留在 Agent 主机 `/etc/airgap-mirror/apt.key`，不要拷到客户端或 Apache 目录）：
+使用 Agent 自管签名时，可以从公开镜像页获取公钥：
 
 ```bash
-sudo install -d -m 0755 /usr/share/airgap-mirror /etc/apt/keyrings
-sudo install -m 0644 /etc/airgap-mirror/apt.pub /usr/share/airgap-mirror/apt.asc
-sudo gpg --dearmor -o /etc/apt/keyrings/airgap-mirror.gpg /etc/airgap-mirror/apt.pub
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsS "$BASE/api/v1/public/apt-key.asc" | sudo gpg --dearmor -o /etc/apt/keyrings/airgap-mirror.gpg
 sudo chmod 0644 /etc/apt/keyrings/airgap-mirror.gpg
 ```
 
-Apache 按 `deploy/apache/airgap-mirror.conf` 打开 `/airgap-keys/` 后，内网可取 `https://repo.internal/airgap-keys/apt.asc`。示例源列表见 `deploy/apt/debian.list` 与 `deploy/apt/ubuntu.list`。仓库尚未发布 `InRelease` 时，`apt-get update` 会因缺少索引失败，这是空仓的正常结果，不是 Signed-By 配错。
+示例源列表见 `deploy/apt/debian.list` 与 `deploy/apt/ubuntu.list`。仓库发布索引后即可用 `apt-get update` 验证访问和签名。
 
 ### PyPI
 
@@ -340,7 +350,7 @@ mirrorctl -url "$BASE" -token "$TOKEN" gc <source-id> execute
 mirrorctl -url "$BASE" -token "$TOKEN" epochs-cancel <epoch-id>
 ```
 
-已 `COMPLETE` 的 Epoch 不能取消。桌面客户端「源状态」页对同一 API 提供相同操作。
+已经完成或进入文件安装阶段的 Epoch 不能直接取消；后一种情况需要继续完成导入。桌面客户端「源状态」页提供相同操作。
 
 查看任务：
 
@@ -356,12 +366,12 @@ curl -fsS "$BASE/api/v1/maintenance/<job-id>/candidates?limit=100" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-`gc … execute` 会创建一个**新的 GC Job 并重新扫描**，不会直接删除上一次 dry-run 的旧候选。删除前会再次检查 Catalog membership、Source root ownership、regular file、size 和 mtime。
+`gc … execute` 会创建一个**新的 GC Job 并重新扫描**，不会直接删除上一次 dry-run 的旧候选。删除前会再次检查 Catalog 引用、仓库根目录身份、文件类型、大小和最后修改时间。
 
 安全边界：
 
 - Active Epoch 与 Active Maintenance Job 互斥；
-- physical GC 要求 Source root 不与任何其他 Source root 相同、嵌套或解析后重叠；
+- 实际文件清理要求仓库根目录不与其他软件源相同、嵌套或解析后重叠；独立的其他仓库暂未挂载不影响清理。执行期间仅禁止新增或修改与当前清理目录重叠的仓库目录；预览只根据当前软件源的 Catalog 列出候选，不代表允许实际删除共享目录中的文件；
 - repository tree 出现 symlink 时 physical GC 拒绝继续；
 - physical delete 仅在 Linux 实现；
 - APT `pool/` 只有 `gcOwnsPool=true` 才进入删除范围。
@@ -379,4 +389,4 @@ curl -fsS "$BASE/api/v1/maintenance/<job-id>/candidates?limit=100" \
 
 ## 7. Build 与 Release
 
-`main`/Pull Request 由 `.github/workflows/ci.yml` 执行构建门禁，不运行测试。推送 `v*` tag 后 `.github/workflows/release.yml` 会构建 Linux/Windows amd64 bundle、生成 SHA-256 并创建 GitHub Release。
+`main`/Pull Request 由 `.github/workflows/ci.yml` 执行 Go 格式检查、自动化测试、竞态检测、部署脚本语法检查和 Linux/Windows 构建。推送 `v*` tag 后 `.github/workflows/release.yml` 会构建 Linux/Windows amd64 bundle、生成 SHA-256 并创建 GitHub Release。

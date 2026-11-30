@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -17,7 +18,7 @@ type GeneratedStore struct {
 	Root string
 }
 
-func (s GeneratedStore) Put(ctx context.Context, epochID, logicalPath string, content []byte) (string, string, int64, error) {
+func (s GeneratedStore) Put(ctx context.Context, epochID, logicalPath string, content io.Reader) (string, string, int64, error) {
 	if err := ctx.Err(); err != nil {
 		return "", "", 0, err
 	}
@@ -27,22 +28,12 @@ func (s GeneratedStore) Put(ctx context.Context, epochID, logicalPath string, co
 	if err := pack.ValidateLogicalPath(logicalPath); err != nil {
 		return "", "", 0, err
 	}
-	contentHash := sha256.Sum256(content)
-	sha := hex.EncodeToString(contentHash[:])
 	nameHash := sha256.Sum256([]byte(logicalPath))
 	dir := filepath.Join(s.Root, epochID)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return "", "", 0, err
 	}
 	final := filepath.Join(dir, hex.EncodeToString(nameHash[:])+".generated")
-	if oldHash, oldSize, err := hashFile(final); err == nil {
-		if oldHash != sha || oldSize != int64(len(content)) {
-			return "", "", 0, fmt.Errorf("generated artifact changed within epoch for %s: %w", logicalPath, domain.ErrConflict)
-		}
-		return final, sha, oldSize, nil
-	} else if !os.IsNotExist(err) {
-		return "", "", 0, err
-	}
 	tmp, err := os.CreateTemp(dir, ".generated-*")
 	if err != nil {
 		return "", "", 0, err
@@ -55,7 +46,18 @@ func (s GeneratedStore) Put(ctx context.Context, epochID, logicalPath string, co
 			_ = os.Remove(tmpName)
 		}
 	}()
-	if _, err = tmp.Write(content); err != nil {
+	h := sha256.New()
+	size, err := io.Copy(io.MultiWriter(tmp, h), content)
+	if err != nil {
+		return "", "", 0, err
+	}
+	sha := hex.EncodeToString(h.Sum(nil))
+	if oldHash, oldSize, err := hashFile(final); err == nil {
+		if oldHash != sha || oldSize != size {
+			return "", "", 0, fmt.Errorf("generated artifact changed within epoch for %s: %w", logicalPath, domain.ErrConflict)
+		}
+		return final, sha, size, nil
+	} else if !os.IsNotExist(err) {
 		return "", "", 0, err
 	}
 	if err = tmp.Sync(); err != nil {
@@ -68,7 +70,7 @@ func (s GeneratedStore) Put(ctx context.Context, epochID, logicalPath string, co
 		return "", "", 0, err
 	}
 	ok = true
-	return final, sha, int64(len(content)), nil
+	return final, sha, size, nil
 }
 
 var _ ports.GeneratedArtifactStore = GeneratedStore{}

@@ -22,10 +22,15 @@ type MetadataRequest struct {
 	Unit   domain.PublishUnit
 }
 type PublishValidationRequest struct {
-	Source  domain.Source
-	Epoch   domain.Epoch
-	Unit    domain.PublishUnit
-	Catalog CatalogStore
+	Source   domain.Source
+	Epoch    domain.Epoch
+	Unit     domain.PublishUnit
+	Catalog  CatalogStore
+	Metadata []domain.PublishMetadataEntry
+	// OpenFile reads the proposed repository view: staged metadata takes
+	// precedence over published files; absent staged files may be resumed
+	// from their published path.
+	OpenFile func(string) (io.ReadCloser, int64, error)
 }
 
 type PlanSink interface {
@@ -49,7 +54,7 @@ type AdapterRegistry interface {
 }
 
 type GeneratedArtifactStore interface {
-	Put(context.Context, string, string, []byte) (localPath string, sha256 string, size int64, err error)
+	Put(context.Context, string, string, io.Reader) (localPath string, sha256 string, size int64, err error)
 }
 
 type WorksetStore interface {
@@ -194,3 +199,10 @@ type AuditSink interface {
 	Write(context.Context, domain.AuditEvent) error
 }
 type Clock interface{ Now() time.Time }
+
+// RepairCatalog carries missing-file evidence in an explicitly exported repair
+// capsule. Normal catalog snapshots simply return no repair projects.
+type RepairCatalog interface {
+	WalkRepairProjects(context.Context, string, func(string) error) error
+	RepairEntries(context.Context, string, string) ([]domain.CatalogEntry, error)
+}

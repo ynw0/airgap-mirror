@@ -33,6 +33,9 @@ func hasPlatform(cfg Config, tag string) bool {
 }
 
 func fileWanted(cfg Config, filename string) bool {
+	if len(cfg.Platforms) == 0 {
+		return true
+	}
 	if plat, ok := wheelPlatformTag(filename); ok {
 		if hasPlatform(cfg, plat) {
 			return true

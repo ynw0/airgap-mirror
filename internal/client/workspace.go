@@ -37,10 +37,11 @@ type Workspace struct {
 }
 
 type AnalyzeOptions struct {
+	UpstreamURL     string `json:"upstreamUrl"`
+	IndexURL        string `json:"indexUrl"`
 	MaxBatchBytes   int64  `json:"maxBatchBytes"`
 	TargetPackBytes int64  `json:"targetPackBytes"`
 	PageSize        int    `json:"pageSize"`
-	UpstreamURL     string `json:"upstreamUrl"`
 }
 
 type SyncPlan struct {
@@ -128,7 +129,52 @@ func (w *Workspace) ListCapsules(ctx context.Context) ([]domain.StateCapsule, er
 	return w.Store.ListCapsules(ctx)
 }
 
-func (w *Workspace) ProbeSource(ctx context.Context, capsuleID, sourceID, upstreamURL string) (domain.UpstreamState, error) {
+// onlineSource applies download settings only to a copy of the exported source.
+func onlineSource(source domain.Source, upstreamURL, indexURL string) (domain.Source, error) {
+	upstreamURL = strings.TrimSpace(upstreamURL)
+	indexURL = strings.TrimSpace(indexURL)
+	valid := func(raw string) bool {
+		u, err := url.ParseRequestURI(raw)
+		return err == nil && u.Hostname() != "" && (u.Scheme == "http" || u.Scheme == "https") && u.User == nil && u.Fragment == ""
+	}
+	if upstreamURL != "" {
+		if !valid(upstreamURL) {
+			return source, fmt.Errorf("请输入有效的公网下载地址（HTTP 或 HTTPS）: %w", domain.ErrInvalid)
+		}
+		source.UpstreamURL = upstreamURL
+	}
+	if !valid(source.UpstreamURL) {
+		return source, fmt.Errorf("请先选择或填写公网下载地址: %w", domain.ErrInvalid)
+	}
+	if source.Type == domain.SourceMaven && source.Provider == "maven-generic" {
+		var config map[string]json.RawMessage
+		if err := json.Unmarshal(source.ConfigJSON, &config); err != nil {
+			return source, err
+		}
+		if indexURL == "" {
+			_ = json.Unmarshal(config["indexUrl"], &indexURL)
+		}
+		if !valid(indexURL) {
+			return source, fmt.Errorf("请先填写有效的公网仓库文件清单地址: %w", domain.ErrInvalid)
+		}
+		if config == nil {
+			config = make(map[string]json.RawMessage)
+		}
+		config["indexUrl"], _ = json.Marshal(indexURL)
+		var err error
+		source.ConfigJSON, err = json.Marshal(config)
+		if err != nil {
+			return source, err
+		}
+	}
+	return source, nil
+}
+
+func (w *Workspace) ProbeSource(ctx context.Context, capsuleID, sourceID string) (domain.UpstreamState, error) {
+	return w.ProbeSourceAt(ctx, capsuleID, sourceID, "", "")
+}
+
+func (w *Workspace) ProbeSourceAt(ctx context.Context, capsuleID, sourceID, upstreamURL, indexURL string) (domain.UpstreamState, error) {
 	cap, err := w.LoadCapsule(ctx, capsuleID)
 	if err != nil {
 		return domain.UpstreamState{}, err
@@ -140,29 +186,15 @@ func (w *Workspace) ProbeSource(ctx context.Context, capsuleID, sourceID, upstre
 	if !source.Enabled {
 		return domain.UpstreamState{}, fmt.Errorf("源 %s 已停用: %w", sourceID, domain.ErrInvalid)
 	}
-	source, err = applyUpstream(source, upstreamURL)
-	if err != nil {
-		return domain.UpstreamState{}, err
-	}
 	adapter, err := w.Registry.Get(source.Type, source.Provider)
 	if err != nil {
 		return domain.UpstreamState{}, err
 	}
+	source, err = onlineSource(source, upstreamURL, indexURL)
+	if err != nil {
+		return domain.UpstreamState{}, err
+	}
 	return adapter.Probe(ctx, source)
-}
-
-// applyUpstream 只改这一次探测或分析用的地址，不写回内网登记。
-func applyUpstream(source domain.Source, raw string) (domain.Source, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return source, nil
-	}
-	u, err := url.ParseRequestURI(raw)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return source, fmt.Errorf("上游地址必须是绝对 HTTP(S) 地址: %w", domain.ErrInvalid)
-	}
-	source.UpstreamURL = strings.TrimRight(raw, "/")
-	return source, nil
 }
 
 func normalizeAnalyzeOptions(opts AnalyzeOptions) AnalyzeOptions {
@@ -182,13 +214,13 @@ func (w *Workspace) AnalyzeSource(ctx context.Context, capsuleID, sourceID strin
 	var out SyncPlan
 	cap, err := w.LoadCapsule(ctx, capsuleID)
 	if err != nil {
-		return out, err
+		return out, fmt.Errorf("无法读取状态文件: %w", err)
 	}
 	source, state, catalogPath, err := cap.Source(sourceID)
 	if err != nil {
 		return out, err
 	}
-	source, err = applyUpstream(source, opts.UpstreamURL)
+	source, err = onlineSource(source, opts.UpstreamURL, opts.IndexURL)
 	if err != nil {
 		return out, err
 	}
@@ -206,11 +238,11 @@ func (w *Workspace) AnalyzeSource(ctx context.Context, capsuleID, sourceID strin
 	}
 	catalogDB, catalog, err := storesqlite.OpenCatalogSnapshot(catalogPath)
 	if err != nil {
-		return out, err
+		return out, fmt.Errorf("无法打开状态文件中的仓库文件账本: %w", err)
 	}
 	defer catalogDB.Close()
 	if err = catalog.ValidateSource(ctx, sourceID); err != nil {
-		return out, err
+		return out, fmt.Errorf("状态文件中的仓库文件账本校验失败: %w", err)
 	}
 	adapter, err := w.Registry.Get(source.Type, source.Provider)
 	if err != nil {
@@ -225,7 +257,7 @@ func (w *Workspace) AnalyzeSource(ctx context.Context, capsuleID, sourceID strin
 		Generated: service.GeneratedStore{Root: filepath.Join(w.Root, "generated")},
 	}, w.Store)
 	if err != nil {
-		return out, err
+		return out, fmt.Errorf("分析软件源 %s 的更新失败: %w", source.Name, err)
 	}
 	if plan.Epoch.ID == "" || plan.Epoch.SourceID != sourceID || !plan.Epoch.BaseCursor.Equal(state.LiveCursor) {
 		return out, fmt.Errorf("adapter returned inconsistent epoch identity/base cursor: %w", domain.ErrConflict)
@@ -235,6 +267,13 @@ func (w *Workspace) AnalyzeSource(ctx context.Context, capsuleID, sourceID strin
 	}
 	out.Plan = plan
 	if plan.ArtifactCount == 0 && plan.Epoch.TargetCursor.Equal(plan.Epoch.BaseCursor) {
+		// The adapter has already persisted the PLANNED epoch. Close it locally,
+		// otherwise the next analysis of this capsule is blocked indefinitely.
+		if err = w.Store.CompleteNoopEpoch(ctx, plan.Epoch.ID); err != nil {
+			return out, err
+		}
+		plan.Epoch.Status = domain.EpochComplete
+		out.Plan = plan
 		out.NoChanges = true
 		return out, nil
 	}
@@ -247,7 +286,7 @@ func (w *Workspace) AnalyzeSource(ctx context.Context, capsuleID, sourceID strin
 		PageSize:        opts.PageSize,
 	}).Plan(ctx, plan.Epoch)
 	if err != nil {
-		return out, err
+		return out, fmt.Errorf("生成下载批次失败: %w", err)
 	}
 	plan.Epoch = epoch
 	out.Plan = plan
@@ -255,22 +294,29 @@ func (w *Workspace) AnalyzeSource(ctx context.Context, capsuleID, sourceID strin
 	return out, err
 }
 
-// CancelLocalEpoch 取消还没开始下载的本机规划，便于重新分析。
+// CancelLocalEpoch 放弃没有保存下载进度的本机任务，便于重新生成计划。
 func (w *Workspace) CancelLocalEpoch(ctx context.Context, epochID string) error {
 	epoch, err := w.Store.GetEpoch(ctx, epochID)
 	if err != nil {
 		return err
 	}
-	if epoch.Status != domain.EpochPlanned {
-		return fmt.Errorf("只能取消尚未下载的规划: %w", domain.ErrConflict)
+	if epoch.Status != domain.EpochPlanned && epoch.Status != domain.EpochDownloading {
+		return fmt.Errorf("只能放弃尚未下载文件的任务: %w", domain.ErrConflict)
 	}
 	batches, err := w.Store.ListBatches(ctx, epochID)
 	if err != nil {
 		return err
 	}
 	for _, batch := range batches {
-		if batch.Status != domain.BatchPlanned {
-			return fmt.Errorf("已有批次开始下载，不能取消: %w", domain.ErrConflict)
+		if batch.Status != domain.BatchPlanned && batch.Status != domain.BatchDownloading {
+			return fmt.Errorf("任务已有已下载的文件，请继续原任务: %w", domain.ErrConflict)
+		}
+		p, err := w.Store.DownloadBatchStats(ctx, batch.ID)
+		if err != nil {
+			return err
+		}
+		if p.DownloadedBytes != 0 || p.VerifiedEntries != 0 {
+			return fmt.Errorf("任务已有下载进度，请继续原任务: %w", domain.ErrConflict)
 		}
 	}
 	epoch.Status = domain.EpochCancelled
@@ -349,6 +395,9 @@ func (w *Workspace) DownloadBatch(ctx context.Context, batchID string, opts Down
 		if descriptor.BatchID != batch.ID || descriptor.EpochID != batch.EpochID {
 			return out, fmt.Errorf("existing bundle identity differs from client database: %w", domain.ErrConflict)
 		}
+		if _, err = ValidateBatchBundle(ctx, bundleDir); err != nil {
+			return out, fmt.Errorf("已下载的文件不完整或已经损坏，请点击“重新下载”: %w", err)
+		}
 		return BatchBundle{Batch: batch, Descriptor: descriptor, Path: bundleDir}, nil
 	}
 	if epoch.Status == domain.EpochPlanned {
@@ -419,21 +468,40 @@ func (w *Workspace) DownloadBatch(ctx context.Context, batchID string, opts Down
 	if err != nil {
 		return out, err
 	}
-	allReady := len(batches) == epoch.TotalBatches && len(batches) > 0
-	for _, item := range batches {
-		if item.Status != domain.BatchReady {
-			allReady = false
-			break
-		}
-	}
-	if allReady && epoch.Status == domain.EpochDownloading {
-		if err = domain.ValidateEpochTransition(epoch.Status, domain.EpochTransferring); err != nil {
-			return out, err
-		}
-		epoch.Status = domain.EpochTransferring
-		if err = w.Store.UpdateEpoch(ctx, epoch); err != nil {
+	if allBatchesTransferReady(batches, epoch.TotalBatches) && epoch.Status == domain.EpochDownloading {
+		if _, err = w.moveEpochToTransferringIfReady(ctx, epoch); err != nil {
 			return out, err
 		}
 	}
 	return BatchBundle{Batch: batch, Descriptor: descriptor, Path: bundleDir}, nil
+}
+
+// RedownloadReadyBatch clears one chosen local batch; other downloaded batches are untouched.
+func (w *Workspace) RedownloadReadyBatch(ctx context.Context, batchID, destination string) error {
+	batch, err := w.Store.GetBatch(ctx, batchID)
+	if err != nil {
+		return err
+	}
+	if batch.Status != domain.BatchReady {
+		return fmt.Errorf("只有未导入的已下载批次可以重新下载: %w", domain.ErrConflict)
+	}
+	dir, err := bundleDirectory(destination, batch)
+	if err != nil {
+		return err
+	}
+	info, err := os.Lstat(dir)
+	if err == nil {
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("批次目录不是普通文件夹，拒绝清理: %w", domain.ErrConflict)
+		}
+		for _, name := range []string{"packs", "batch.json", "manifest.sqlite", "manifest.sqlite-wal", "manifest.sqlite-shm"} {
+			path := filepath.Join(dir, name)
+			if err = os.RemoveAll(path); err != nil {
+				return err
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return w.Store.ResetReadyBatch(ctx, batchID)
 }

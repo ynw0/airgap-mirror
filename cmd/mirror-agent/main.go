@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -23,7 +24,11 @@ import (
 
 func main() {
 	var listen, dbPath, staging, exports, maintenance, token string
-	flag.StringVar(&listen, "listen", "127.0.0.1:8787", "HTTP listen address")
+	listenDefault := os.Getenv("AIRGAP_MIRROR_LISTEN")
+	if listenDefault == "" {
+		listenDefault = "127.0.0.1:8787"
+	}
+	flag.StringVar(&listen, "listen", listenDefault, "HTTP listen address")
 	flag.StringVar(&dbPath, "db", "/var/lib/airgap-mirror/server.db", "server SQLite database")
 	flag.StringVar(&staging, "staging", "/var/lib/airgap-mirror/transfer-staging", "resumable upload staging directory")
 	flag.StringVar(&exports, "exports", "/var/lib/airgap-mirror/state-exports", "State Capsule export directory")
@@ -38,7 +43,14 @@ func main() {
 			log.Fatal(err)
 		}
 	}
-	db, err := sql.Open("sqlite", dbPath)
+	absDB, err := filepath.Abs(dbPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	// SQLite PRAGMAs such as busy_timeout and foreign_keys are per connection.
+	// Configure every pooled connection, not only the initialization connection.
+	dsn := (&url.URL{Scheme: "file", Path: absDB, RawQuery: url.Values{"_pragma": {"busy_timeout(10000)", "foreign_keys(ON)", "synchronous(NORMAL)"}}.Encode()}).String()
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -73,18 +85,20 @@ func main() {
 		recoverCancel()
 		log.Fatal(err)
 	}
+	if err = store.RecoverExportJobs(recoverCtx); err != nil {
+		recoverCancel()
+		log.Fatal(err)
+	}
 	recoverCancel()
 
-	api := &appserver.API{
-		Store: store, Catalog: store, Registry: registry,
-		Registrar: service.BundleRegistrar{Store: store, Capacity: capacity, StagingRoot: staging},
-		Transfer:  service.TransferService{Store: store}, Importer: importer,
-		Capsules:         service.CapsuleService{Store: store, Exporter: store, OutputDir: exports},
-		Capacity:         capacity,
-		BearerToken:      token,
-		OperatorUser:     operatorUser(os.Getenv("AIRGAP_MIRROR_USER")),
-		OperatorPassword: os.Getenv("AIRGAP_MIRROR_PASSWORD"),
-	}
+	signer := &service.APTSigner{Sources: store, Catalog: store, Jobs: store, GNUPGHOME: os.Getenv("AIRGAP_MIRROR_GNUPGHOME"), KeyID: os.Getenv("AIRGAP_MIRROR_APT_SIGNING_KEY")}
+	api := &appserver.API{Store: store, Catalog: store, Registry: registry, Registrar: service.BundleRegistrar{Store: store, Capacity: capacity, StagingRoot: staging}, Transfer: service.TransferService{Store: store}, Importer: importer, Capsules: service.CapsuleService{Store: store, Exporter: store, OutputDir: exports}, Capacity: capacity, BearerToken: token, Signer: signer, OperatorUser: operatorUser(os.Getenv("AIRGAP_MIRROR_USER")), OperatorPassword: os.Getenv("AIRGAP_MIRROR_PASSWORD")}
+	api.ExportJobs = &service.ExportJobs{Store: store, Capsules: api.Capsules}
+	exportDone := make(chan struct{})
+	go func() {
+		defer close(exportDone)
+		api.ExportJobs.Run(maintenanceCtx)
+	}()
 	handler := appserver.WithMaintenance(api.Handler(), api, maintenanceRunner, store)
 	httpServer := &http.Server{Addr: listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, WriteTimeout: 0}
 	errCh := make(chan error, 1)
@@ -104,6 +118,15 @@ func main() {
 	defer stop()
 	if err = httpServer.Shutdown(shutdown); err != nil {
 		fmt.Fprintln(os.Stderr, "shutdown:", err)
+		_ = httpServer.Close()
+	}
+	if err = maintenanceRunner.WaitForIdle(shutdown); err != nil {
+		log.Printf("maintenance shutdown: %v; unfinished jobs will be recovered on restart", err)
+	}
+	select {
+	case <-exportDone:
+	case <-shutdown.Done():
+		log.Printf("export shutdown: %v; unfinished exports will be recovered on restart", shutdown.Err())
 	}
 }
 

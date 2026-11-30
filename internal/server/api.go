@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ynw0/airgap-mirror/internal/domain"
@@ -26,11 +27,53 @@ type API struct {
 	Transfer         service.TransferService
 	Importer         service.ImportService
 	Capsules         service.CapsuleService
+	ExportJobs       *service.ExportJobs
 	Capacity         ports.CapacityInspector
 	BearerToken      string
+	Signer           *service.APTSigner
+	Now              func() time.Time
 	OperatorUser     string
 	OperatorPassword string
-	Now              func() time.Time
+
+	importMu      sync.Mutex
+	importSources map[string]struct{}
+}
+
+// acquireImportSource coordinates file-changing import requests and cancellation
+// for a source. Return a conflict instead of queuing behind a potentially long
+// pack installation. Read-only status and unrelated sources remain accessible.
+func (a *API) acquireImportSource(sourceID string) (func(), error) {
+	a.importMu.Lock()
+	defer a.importMu.Unlock()
+	if _, busy := a.importSources[sourceID]; busy {
+		return nil, fmt.Errorf("该软件源正在处理另一项导入请求，请在当前操作结束后重试: %w", domain.ErrConflict)
+	}
+	if a.importSources == nil {
+		a.importSources = make(map[string]struct{})
+	}
+	a.importSources[sourceID] = struct{}{}
+	return func() {
+		a.importMu.Lock()
+		delete(a.importSources, sourceID)
+		a.importMu.Unlock()
+	}, nil
+}
+
+func (a *API) guardImportSession(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		session, err := a.Store.GetImportSession(r.Context(), r.PathValue("id"))
+		if err != nil {
+			mapError(w, err)
+			return
+		}
+		release, err := a.acquireImportSource(session.SourceID)
+		if err != nil {
+			mapError(w, err)
+			return
+		}
+		defer release()
+		next(w, r)
+	}
 }
 
 func (a *API) now() time.Time {
@@ -41,7 +84,6 @@ func (a *API) now() time.Time {
 }
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", a.ui)
 	mux.HandleFunc("GET /mirror-list", a.publicPage)
 	mux.HandleFunc("GET /mirror-list/", a.publicPage)
 	mux.HandleFunc("GET /sources", a.legacySourcesRedirect)
@@ -50,6 +92,9 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /setup.js", a.setupScript)
 	mux.HandleFunc("POST /api/v1/login", a.login)
 	mux.HandleFunc("GET /api/v1/health", a.health)
+	mux.HandleFunc("GET /", a.webUI)
+	mux.HandleFunc("GET /downloads/configure-agent.sh", a.downloadAgentConfig)
+	mux.HandleFunc("GET /downloads/configure-apt-signing.sh", a.downloadAPTSigningConfig)
 	// npm metadata is a repository data-plane endpoint; package clients do not use the Agent bearer token.
 	mux.HandleFunc("GET /npm/{sourceID}/-/ping", a.npmPing)
 	mux.HandleFunc("GET /npm/{sourceID}/{package...}", a.npmPackument)
@@ -57,29 +102,34 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("GET /api/v1/capacity", secure(a.capacity))
 	mux.Handle("GET /api/v1/sources", secure(a.sourcesList))
 	mux.Handle("POST /api/v1/discover", secure(a.discover))
-	mux.Handle("POST /api/v1/resign", secure(a.resign))
 	mux.Handle("POST /api/v1/sources", secure(a.sourcesCreate))
 	mux.Handle("GET /api/v1/sources/{id}", secure(a.sourceGet))
 	mux.Handle("PUT /api/v1/sources/{id}", secure(a.sourceUpdate))
 	mux.Handle("DELETE /api/v1/sources/{id}", secure(a.sourceDelete))
 	mux.Handle("GET /api/v1/sources/{id}/state", secure(a.sourceState))
 	mux.Handle("GET /api/v1/source-states", secure(a.sourceStates))
+	mux.Handle("POST /api/v1/sources/{id}/catalog/reclaim", secure(a.reclaimCatalog))
 	mux.Handle("GET /api/v1/epochs", secure(a.epochsList))
 	mux.Handle("GET /api/v1/epochs/{id}", secure(a.epochGet))
 	mux.Handle("GET /api/v1/epochs/{id}/batches", secure(a.epochBatches))
 	mux.Handle("POST /api/v1/epochs/{id}/cancel", secure(a.epochCancel))
 	mux.Handle("GET /api/v1/batches/{id}", secure(a.batchGet))
 	mux.Handle("POST /api/v1/state/export", secure(a.stateExport))
+	if a.ExportJobs != nil {
+		mux.Handle("POST /api/v1/state/export-jobs", secure(a.enqueueExport))
+		mux.Handle("GET /api/v1/state/export-jobs", secure(a.listExports))
+		mux.Handle("GET /api/v1/state/export-jobs/{id}", secure(a.getExport))
+	}
 	mux.Handle("GET /api/v1/state/exports/{name}", secure(a.stateDownload))
 	mux.Handle("POST /api/v1/imports", secure(a.importCreate))
 	mux.Handle("GET /api/v1/imports/{id}", secure(a.importGet))
-	mux.Handle("HEAD /api/v1/imports/{id}/manifest", secure(a.manifestHead))
-	mux.Handle("PATCH /api/v1/imports/{id}/manifest", secure(a.manifestPatch))
-	mux.Handle("POST /api/v1/imports/{id}/manifest/complete", secure(a.manifestComplete))
-	mux.Handle("HEAD /api/v1/imports/{id}/packs/{packID}", secure(a.packHead))
-	mux.Handle("PATCH /api/v1/imports/{id}/packs/{packID}", secure(a.packPatch))
-	mux.Handle("POST /api/v1/imports/{id}/packs/{packID}/commit", secure(a.packCommit))
-	mux.Handle("POST /api/v1/imports/{id}/complete", secure(a.batchComplete))
+	mux.Handle("HEAD /api/v1/imports/{id}/manifest", secure(a.guardImportSession(a.manifestHead)))
+	mux.Handle("PATCH /api/v1/imports/{id}/manifest", secure(a.guardImportSession(a.manifestPatch)))
+	mux.Handle("POST /api/v1/imports/{id}/manifest/complete", secure(a.guardImportSession(a.manifestComplete)))
+	mux.Handle("HEAD /api/v1/imports/{id}/packs/{packID}", secure(a.guardImportSession(a.packHead)))
+	mux.Handle("PATCH /api/v1/imports/{id}/packs/{packID}", secure(a.guardImportSession(a.packPatch)))
+	mux.Handle("POST /api/v1/imports/{id}/packs/{packID}/commit", secure(a.guardImportSession(a.packCommit)))
+	mux.Handle("POST /api/v1/imports/{id}/complete", secure(a.guardImportSession(a.batchComplete)))
 	return mux
 }
 func (a *API) auth(next http.Handler) http.Handler {
@@ -277,6 +327,17 @@ func (a *API) epochBatches(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, v)
 }
 func (a *API) epochCancel(w http.ResponseWriter, r *http.Request) {
+	epoch, err := a.Store.GetEpoch(r.Context(), r.PathValue("id"))
+	if err != nil {
+		mapError(w, err)
+		return
+	}
+	release, err := a.acquireImportSource(epoch.SourceID)
+	if err != nil {
+		mapError(w, err)
+		return
+	}
+	defer release()
 	v, err := a.Importer.CancelEpoch(r.Context(), r.PathValue("id"))
 	if err != nil {
 		mapError(w, err)
@@ -294,7 +355,8 @@ func (a *API) batchGet(w http.ResponseWriter, r *http.Request) {
 }
 
 type exportRequest struct {
-	SourceIDs []string `json:"sourceIds"`
+	SourceIDs   []string `json:"sourceIds"`
+	RepairJobID string   `json:"repairJobId,omitempty"`
 }
 
 func (a *API) stateExport(w http.ResponseWriter, r *http.Request) {
@@ -305,7 +367,18 @@ func (a *API) stateExport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	cap, path, err := a.Capsules.Export(r.Context(), req.SourceIDs)
+	var cap domain.StateCapsule
+	var path string
+	var err error
+	if req.RepairJobID != "" {
+		if len(req.SourceIDs) != 1 {
+			writeError(w, 400, "修复状态文件必须指定一个软件源")
+			return
+		}
+		cap, path, err = a.Capsules.ExportRepair(r.Context(), req.SourceIDs[0], req.RepairJobID)
+	} else {
+		cap, path, err = a.Capsules.Export(r.Context(), req.SourceIDs)
+	}
 	if err != nil {
 		mapError(w, err)
 		return
@@ -317,6 +390,18 @@ func (a *API) stateDownload(w http.ResponseWriter, r *http.Request) {
 	if filepath.Base(name) != name || !strings.HasPrefix(name, "mirror-state-") || !strings.HasSuffix(name, ".mstate") {
 		writeError(w, 400, "导出文件名无效")
 		return
+	}
+	if a.ExportJobs != nil {
+		id := strings.TrimSuffix(strings.TrimPrefix(name, "mirror-state-"), ".mstate")
+		job, jobErr := a.ExportJobs.Get(r.Context(), id)
+		if jobErr == nil && job.Status != "COMPLETED" {
+			mapError(w, fmt.Errorf("状态文件尚未生成完成: %w", domain.ErrConflict))
+			return
+		}
+		if jobErr != nil && !errors.Is(jobErr, domain.ErrNotFound) {
+			mapError(w, jobErr)
+			return
+		}
 	}
 	path := filepath.Join(a.Capsules.OutputDir, name)
 	f, err := os.Open(path)
@@ -335,6 +420,9 @@ func (a *API) stateDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/zip")
+	// Published export files are immutable. A strong validator prevents a
+	// resumed download from appending bytes from a different export.
+	w.Header().Set("ETag", fmt.Sprintf("\"%s-%d-%d\"", name, st.Size(), st.ModTime().UnixNano()))
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	http.ServeContent(w, r, name, st.ModTime(), f)
 }
@@ -350,6 +438,12 @@ func (a *API) importCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, err.Error())
 		return
 	}
+	release, err := a.acquireImportSource(req.Descriptor.SourceID)
+	if err != nil {
+		mapError(w, err)
+		return
+	}
+	defer release()
 	v, err := a.Registrar.Register(r.Context(), req.RequestID, req.Descriptor)
 	if err != nil {
 		mapError(w, err)
@@ -466,3 +560,49 @@ func (a *API) batchComplete(w http.ResponseWriter, r *http.Request) {
 }
 
 func Shutdown(ctx context.Context, s *http.Server) error { return s.Shutdown(ctx) }
+
+func (a *API) reclaimCatalog(w http.ResponseWriter, r *http.Request) {
+	store, ok := a.Store.(interface {
+		ReclaimCatalogHistory(context.Context, string) (domain.CatalogReclaimResult, error)
+	})
+	if !ok {
+		mapError(w, domain.ErrInvalid)
+		return
+	}
+	out, err := store.ReclaimCatalogHistory(r.Context(), r.PathValue("id"))
+	if err != nil {
+		mapError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (a *API) enqueueExport(w http.ResponseWriter, r *http.Request) {
+	var req exportRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	job, err := a.ExportJobs.Enqueue(r.Context(), req.SourceIDs, req.RepairJobID)
+	if err != nil {
+		mapError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, job)
+}
+func (a *API) listExports(w http.ResponseWriter, r *http.Request) {
+	jobs, err := a.ExportJobs.Store.ListExportJobs(r.Context())
+	if err != nil {
+		mapError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, jobs)
+}
+func (a *API) getExport(w http.ResponseWriter, r *http.Request) {
+	j, err := a.ExportJobs.Get(r.Context(), r.PathValue("id"))
+	if err != nil {
+		mapError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, j)
+}

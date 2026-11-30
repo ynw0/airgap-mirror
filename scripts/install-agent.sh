@@ -21,6 +21,28 @@ if [[ ! -f "${AGENT_BIN}" ]]; then
   exit 1
 fi
 
+# Do not overwrite an installed service while it may be writing repository data.
+if systemctl is-active --quiet airgap-mirror-agent.service; then
+  echo "请先确认导入和清理任务已结束，暂停可恢复的清点任务，然后停止 Agent 并备份状态目录。" >&2
+  echo "sudo systemctl stop airgap-mirror-agent" >&2
+  echo "停止并备份后重新运行本安装脚本；详见 docs/DEPLOYMENT.md 的升级说明。" >&2
+  exit 1
+fi
+if [[ ! -f "${REPO_ROOT}/deploy/systemd/airgap-mirror-agent.service" ]]; then
+  echo "error: systemd service file not found" >&2
+  exit 1
+fi
+
+# Check the binaries on this host before overwriting an installed Agent.
+for binary in "${AGENT_BIN}" "${CTL_BIN}"; do
+  [[ -f "${binary}" ]] || continue
+  if ! output="$("${binary}" -h 2>&1)"; then
+    printf '无法运行新版程序：%s\n%s\n' "${binary}" "${output}" >&2
+    echo "尚未替换现有程序，请检查服务器架构及运行环境。" >&2
+    exit 1
+  fi
+done
+
 if ! getent group "${SERVICE_GROUP}" >/dev/null; then
   groupadd --system "${SERVICE_GROUP}"
 fi
@@ -46,7 +68,7 @@ if [[ ! -e "${ENV_FILE}" ]]; then
     exit 1
   fi
   umask 0027
-  printf 'AIRGAP_MIRROR_TOKEN=%s\n' "${token}" > "${ENV_FILE}"
+  printf 'AIRGAP_MIRROR_TOKEN=%s\nAIRGAP_MIRROR_LISTEN=127.0.0.1:8787\n' "${token}" > "${ENV_FILE}"
   chown root:"${SERVICE_GROUP}" "${ENV_FILE}"
   chmod 0640 "${ENV_FILE}"
   echo "generated ${ENV_FILE}"
@@ -139,5 +161,5 @@ echo "安装完成。"
 echo "本机管理页：http://127.0.0.1:8787/"
 echo "别的电脑：http://mirror.costar.com/mirror-control/"
 echo "不用登录的软件源：http://mirror.costar.com/mirror-list"
-echo "账号 admin。密码在 ${ENV_FILE} 。已有密码文件不会被覆盖。"
+echo "连接令牌在 ${ENV_FILE} 。如已设置管理账号密码，也可用账号登录。"
 echo "磁盘上的软件包目录没有改动。"

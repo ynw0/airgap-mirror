@@ -100,6 +100,28 @@ func (c *ClientStore) Commit(ctx context.Context, p domain.EpochPlan) error {
 	}
 	return tx.Commit()
 }
+
+// CompleteNoopEpoch closes a local analysis with no artifacts and no cursor advance.
+// It must never be used to bypass server publication for a non-empty epoch.
+func (c *ClientStore) CompleteNoopEpoch(ctx context.Context, id string) error {
+	r, err := c.DB.ExecContext(ctx, `UPDATE download_epochs SET status=?
+		WHERE id=? AND status=? AND total_objects=0 AND total_batches=0
+		AND base_cursor_kind=target_cursor_kind AND base_cursor_value=target_cursor_value
+		AND NOT EXISTS (SELECT 1 FROM planned_artifacts WHERE epoch_id=?)`,
+		domain.EpochComplete, id, domain.EpochPlanned, id)
+	if err != nil {
+		return err
+	}
+	n, err := r.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return fmt.Errorf("epoch %s is not an unchanged local plan: %w", id, domain.ErrConflict)
+	}
+	return nil
+}
+
 func (c *ClientStore) Abort(ctx context.Context, id string, cause error) error {
 	_, e := c.DB.ExecContext(ctx, `UPDATE download_epochs SET status=?,error_text=? WHERE id=?`, domain.EpochFailed, cause.Error(), id)
 	return e
@@ -265,6 +287,45 @@ func (c *ClientStore) StoreCapsule(ctx context.Context, cap domain.StateCapsule,
 	for _, x := range cap.Catalogs {
 		if _, e = tx.ExecContext(ctx, `INSERT INTO capsule_catalogs(capsule_id,source_id,file_path,sha256,size) VALUES(?,?,?,?,?)`, cap.ID, x.SourceID, cats[x.SourceID], x.SHA256, x.Size); e != nil {
 			return e
+		}
+	}
+	return tx.Commit()
+}
+
+// ResetReadyBatch restores an explicitly chosen, not-yet-imported batch for downloading again.
+func (c *ClientStore) ResetReadyBatch(ctx context.Context, batchID string) error {
+	tx, err := c.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var epochID string
+	var status domain.BatchStatus
+	if err = tx.QueryRowContext(ctx, `SELECT epoch_id,status FROM download_batches WHERE id=?`, batchID).Scan(&epochID, &status); err != nil {
+		return mapNotFound(err)
+	}
+	if status != domain.BatchReady {
+		return fmt.Errorf("只有已下载但尚未导入的批次才能重新下载: %w", domain.ErrConflict)
+	}
+	var epochStatus domain.EpochStatus
+	if err = tx.QueryRowContext(ctx, `SELECT status FROM download_epochs WHERE id=?`, epochID).Scan(&epochStatus); err != nil {
+		return mapNotFound(err)
+	}
+	if epochStatus != domain.EpochDownloading && epochStatus != domain.EpochTransferring {
+		return fmt.Errorf("当前同步任务正在导入或已完成，不能重新下载: %w", domain.ErrConflict)
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE download_batches SET status=? WHERE id=?`, domain.BatchPlanned, batchID); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE download_packs SET status=?,size=0,sha256='',file_path='' WHERE batch_id=?`, domain.PackPlanned, batchID); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE download_entries SET status=?,downloaded=0,etag='',last_modified='',error_text='' WHERE batch_id=?`, domain.DownloadPending, batchID); err != nil {
+		return err
+	}
+	if epochStatus == domain.EpochTransferring {
+		if _, err = tx.ExecContext(ctx, `UPDATE download_epochs SET status=? WHERE id=?`, domain.EpochDownloading, epochID); err != nil {
+			return err
 		}
 	}
 	return tx.Commit()

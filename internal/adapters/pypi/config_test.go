@@ -24,8 +24,8 @@ func TestValidateConfigRequiresAbsoluteHTTP(t *testing.T) {
 func TestValidateConfigRequiresPlatformsAndIncludeSdist(t *testing.T) {
 	a := New(nil)
 	src := domain.Source{Type: domain.SourcePyPI, Provider: Provider, UpstreamURL: "https://pypi.org/simple", PublicURL: "https://repo.internal/pypi/simple", ConfigJSON: json.RawMessage(`{}`)}
-	if err := a.ValidateConfig(context.Background(), src); !errors.Is(err, domain.ErrInvalid) {
-		t.Fatalf("empty pypi config must be invalid, got %v", err)
+	if err := a.ValidateConfig(context.Background(), src); err != nil {
+		t.Fatalf("full PyPI sync must accept empty config, got %v", err)
 	}
 	src.ConfigJSON = json.RawMessage(`{"platforms":["manylinux2014_x86_64"]}`)
 	if err := a.ValidateConfig(context.Background(), src); !errors.Is(err, domain.ErrInvalid) {

@@ -16,7 +16,7 @@ export interface SourceState {
   liveObjects: number; activeEpochId?: string; updatedAt: string;
 }
 export interface Capacity { path: string; totalBytes: number; freeBytes: number }
-export interface AgentSourceView { source: Source; state: SourceState; capacity: Capacity }
+export interface AgentSourceView { source: Source; state: SourceState; capacity: Capacity; capacityError?: string }
 export interface AgentOverview { connected: boolean; baseUrl: string; sources: AgentSourceView[] }
 
 export interface CapsuleSource { source: Source; state: SourceState }
@@ -42,7 +42,7 @@ export interface EpochPlan { epoch: Epoch; artifactCount: number; publishUnitCou
 export interface SyncPlan {
   capsuleId: string; source: Source; state: SourceState; plan: EpochPlan; batches: Batch[]; noChanges: boolean;
 }
-export interface AnalyzeOptions { maxBatchBytes: number; targetPackBytes: number; pageSize: number; upstreamUrl?: string }
+export interface AnalyzeOptions { upstreamUrl: string; indexUrl: string; maxBatchBytes: number; targetPackBytes: number; pageSize: number }
 export interface EpochView { epoch: Epoch; batches: Batch[] }
 export interface BatchDownloadProgress {
   batch: Batch; totalBytes: number; downloadedBytes: number;
@@ -72,14 +72,28 @@ export interface DesktopTransferResult {
 export interface StateExportResult { path: string; export: { capsule: StateCapsule; name: string; download: string } }
 
 
-export type MaintenanceKind = 'INVENTORY' | 'GC'
-export type MaintenanceStatus = 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'CANCELLED'
+export type MaintenanceKind = 'INVENTORY' | 'GC' | 'REPAIR'
+export type MaintenanceStatus = 'QUEUED' | 'RUNNING' | 'PAUSED' | 'COMPLETED' | 'FAILED' | 'CANCELLED'
 export interface MaintenanceJob {
-  id: string; sourceId: string; kind: MaintenanceKind; status: MaintenanceStatus; execute: boolean;
-  scannedObjects: number; scannedBytes: number; candidateObjects: number; candidateBytes: number;
+  id: string; sourceId: string; kind: MaintenanceKind; status: MaintenanceStatus; execute: boolean; incrementalInventory?: boolean; hashMiBPerSecond?: number; replacementApproved?: boolean;
+  scannedObjects: number; scannedBytes: number; completedProjects: number; totalProjects: number; lastProject?: string; candidateObjects: number; candidateBytes: number;
   affectedObjects: number; affectedBytes: number; tempCatalogPath?: string; createdAt: string;
   startedAt?: string; completedAt?: string; errorText?: string;
 }
 export interface GCCandidate { logicalPath: string; size: number; modTimeUnixNano: number }
 export interface GCStats { objects: number; bytes: number }
 export interface GCCandidatesPage { items: GCCandidate[]; stats: GCStats; next: string }
+
+export interface RepairIssue { logicalPath: string; packageKey: string; size: number; sha256: string; kind: 'MISSING' | 'SIZE_MISMATCH' | 'HASH_MISMATCH'; actualSize: number; actualSha256?: string }
+export interface RepairIssuesPage { items: RepairIssue[]; next: string }
+
+export interface ExportJob {
+  id: string; sourceIds: string[]; repairJobId?: string;
+  status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED';
+  stage: string; completedSources: number; totalSources: number;
+  capsule?: StateCapsule; name?: string; download?: string; errorText?: string;
+  createdAt: string; updatedAt: string;
+}
+export interface CatalogReclaimResult { removedEntries: number; removedGenerations: number; more: boolean }
+
+export interface ConnectionCheck { stage: string; ok: boolean; message: string; elapsedMs: number }

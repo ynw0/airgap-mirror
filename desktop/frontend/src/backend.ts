@@ -1,13 +1,14 @@
 import type {
-  AgentOverview, AnalyzeOptions, BatchBundle, BatchDownloadProgress, Bootstrap, DesktopTransferResult,
+  ConnectionCheck, AgentOverview, AnalyzeOptions, BatchBundle, BatchDownloadProgress, Bootstrap, DesktopTransferResult,
   Epoch, EpochView, ImportedCapsule, SourceInput, StateCapsule, StateExportResult, SyncPlan, UpstreamState, ValidatedBundle,
-  TransferProgress, MaintenanceJob, GCCandidatesPage,
+  TransferProgress, MaintenanceJob, GCCandidatesPage, RepairIssuesPage, ExportJob, CatalogReclaimResult,
 } from './types'
 
 type AppBridge = {
   Bootstrap(): Promise<Bootstrap>
   ConnectAgent(baseURL: string, token: string): Promise<AgentOverview>
   ConnectWithPassword(baseURL: string, username: string, password: string): Promise<AgentOverview>
+  DiagnoseAgent(baseURL: string, token: string): Promise<ConnectionCheck[]>
   RefreshAgent(): Promise<AgentOverview>
   DisconnectAgent(): Promise<void>
   CreateSource(input: SourceInput): Promise<AgentOverview>
@@ -15,6 +16,10 @@ type AppBridge = {
   DeleteSource(id: string): Promise<AgentOverview>
   ListAgentEpochs(sourceID: string): Promise<Epoch[]>
   CancelEpoch(epochID: string): Promise<AgentOverview>
+  ListExportJobs(): Promise<ExportJob[]>
+  DownloadExportJob(id: string, destination: string): Promise<void>
+  ReclaimCatalogHistory(sourceID: string): Promise<CatalogReclaimResult>
+  SaveDiagnosticReport(report: string): Promise<string>
   PickStateDestination(): Promise<string>
   ExportStateCapsule(sourceIDs: string[], destination: string): Promise<StateExportResult>
   PickCapsuleFile(): Promise<string>
@@ -22,22 +27,33 @@ type AppBridge = {
   PickBatchDirectory(): Promise<string>
   ImportCapsule(path: string): Promise<ImportedCapsule>
   ListCapsules(): Promise<StateCapsule[]>
-  ProbeSource(capsuleID: string, sourceID: string, upstreamURL: string): Promise<UpstreamState>
+  ProbeSource(capsuleID: string, sourceID: string, upstreamURL: string, indexURL: string): Promise<UpstreamState>
   CancelLocalEpoch(epochID: string): Promise<void>
   AnalyzeSource(capsuleID: string, sourceID: string, opts: AnalyzeOptions): Promise<SyncPlan>
   ListEpochs(capsuleID: string, sourceID: string): Promise<Epoch[]>
   ResumeEpoch(epochID: string): Promise<EpochView>
   DownloadBatch(batchID: string, destination: string, concurrency: number): Promise<BatchBundle>
+  RedownloadBatch(batchID: string, destination: string, concurrency: number): Promise<BatchBundle>
   PauseDownload(batchID: string): Promise<void>
   BatchProgress(batchID: string): Promise<BatchDownloadProgress>
   ValidateBatchDirectory(path: string): Promise<ValidatedBundle>
   TransferBatchDirectory(path: string, opts: {chunkSize: number; requestId?: string}): Promise<DesktopTransferResult>
   PauseTransfer(batchID: string): Promise<void>
   StartInventory(sourceID: string): Promise<MaintenanceJob>
+  StartIncrementalInventory(sourceID: string): Promise<MaintenanceJob>
+  StartRepair(sourceID: string): Promise<MaintenanceJob>
+  StartIntegrity(sourceID: string, mibPerSecond: number): Promise<MaintenanceJob>
+  ApproveRepairReplacement(jobID: string, approve: boolean): Promise<void>
+  RepairIssues(jobID: string, after: string, limit: number): Promise<RepairIssuesPage>
+  CancelRepairReport(jobID: string): Promise<void>
+  ExportCompleteRepairReport(jobID: string): Promise<{path: string; count: number}>
+  ExportRepairCapsule(sourceID: string, jobID: string, destination: string): Promise<StateExportResult>
   StartGC(sourceID: string, execute: boolean): Promise<MaintenanceJob>
   ListMaintenance(sourceID: string, limit: number): Promise<MaintenanceJob[]>
   GetMaintenance(jobID: string): Promise<MaintenanceJob>
   CancelMaintenance(jobID: string): Promise<MaintenanceJob>
+  PauseMaintenance(jobID: string): Promise<MaintenanceJob>
+  ResumeMaintenance(jobID: string): Promise<MaintenanceJob>
   GCCandidates(jobID: string, after: string, limit: number): Promise<GCCandidatesPage>
 }
 

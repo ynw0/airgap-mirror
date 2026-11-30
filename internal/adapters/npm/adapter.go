@@ -1,6 +1,7 @@
 package npm
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha1"
 	"encoding/base64"
@@ -77,8 +78,10 @@ func (a *Adapter) ValidateConfig(ctx context.Context, source domain.Source) erro
 	if source.Type != domain.SourceNPM || source.Provider != Provider {
 		return fmt.Errorf("源类型必须是 npm/%s: %w", Provider, domain.ErrInvalid)
 	}
-	if err := validateHTTPURL("upstreamUrl", source.UpstreamURL); err != nil {
-		return err
+	if source.UpstreamURL != "" {
+		if err := validateHTTPURL("upstreamUrl", source.UpstreamURL); err != nil {
+			return err
+		}
 	}
 	if err := validateHTTPURL("publicUrl", source.PublicURL); err != nil {
 		return err
@@ -722,7 +725,7 @@ func (a *Adapter) planPackage(ctx context.Context, req ports.AnalyzeRequest, sin
 		return 0, 0, 0, 0, fmt.Errorf("encode rewritten npm packument %s: %w", name, err)
 	}
 	logicalMeta := packumentLogicalPath(name)
-	localPath, metaSHA, metaSize, err := req.Generated.Put(ctx, epoch.ID, logicalMeta, body)
+	localPath, metaSHA, metaSize, err := req.Generated.Put(ctx, epoch.ID, logicalMeta, bytes.NewReader(body))
 	if err != nil {
 		return 0, 0, 0, 0, err
 	}

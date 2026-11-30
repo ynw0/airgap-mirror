@@ -90,16 +90,14 @@ func (a *Adapter) ValidateConfig(ctx context.Context, source domain.Source) erro
 	if source.Type != a.spec.Type || source.Provider != a.spec.Provider {
 		return fmt.Errorf("源类型必须是 %s/%s: %w", a.spec.Type, a.spec.Provider, domain.ErrInvalid)
 	}
-	for _, raw := range []string{source.UpstreamURL, source.PublicURL} {
-		parsed, err := url.ParseRequestURI(raw)
-		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-			return fmt.Errorf("地址必须是 http 或 https: %w", domain.ErrInvalid)
-		}
+	parsed, err := url.ParseRequestURI(source.PublicURL)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return fmt.Errorf("内网访问地址必须是 http 或 https: %w", domain.ErrInvalid)
 	}
 	if strings.TrimSpace(source.RootPath) == "" || !filepath.IsAbs(source.RootPath) {
 		return fmt.Errorf("目录必须是绝对路径: %w", domain.ErrInvalid)
 	}
-	_, err := parseConfig(source)
+	_, err = parseConfig(source)
 	return err
 }
 

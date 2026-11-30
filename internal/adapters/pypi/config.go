@@ -15,7 +15,7 @@ import (
 
 const cursorKind = "pypi-subset-v1"
 
-// Config 为 PyPI 源合同。全部字段必填，省略不等于全量。
+// Config 为空时同步全部文件。设置平台筛选时同时指定是否包含源码包。
 type Config struct {
 	Platforms    []string
 	IncludeSdist bool
@@ -29,11 +29,14 @@ type rawConfig struct {
 func parseConfig(source domain.Source) (Config, error) {
 	var cfg Config
 	if len(source.ConfigJSON) == 0 {
-		return cfg, fmt.Errorf("必须填写 PyPI 配置: %w", domain.ErrInvalid)
+		return cfg, nil
 	}
 	var raw rawConfig
 	if err := json.Unmarshal(source.ConfigJSON, &raw); err != nil {
 		return cfg, fmt.Errorf("解析 PyPI 配置失败: %w", err)
+	}
+	if raw.Platforms == nil && len(raw.IncludeSdist) == 0 {
+		return cfg, nil
 	}
 	plats, err := normalizePlatforms(raw.Platforms)
 	if err != nil {
@@ -101,6 +104,9 @@ func filterDigest(cfg Config) string {
 }
 
 func subsetCursor(serial int64, cfg Config) domain.Cursor {
+	if len(cfg.Platforms) == 0 {
+		return domain.Cursor{Kind: "pypi-serial", Value: strconv.FormatInt(serial, 10)}
+	}
 	return domain.Cursor{Kind: cursorKind, Value: strconv.FormatInt(serial, 10) + ":" + filterDigest(cfg)}
 }
 
@@ -108,8 +114,18 @@ func baseSerial(c domain.Cursor, cfg Config) (int64, error) {
 	if c.Empty() {
 		return 0, nil
 	}
+	if c.Kind == "pypi-serial" {
+		n, err := strconv.ParseInt(c.Value, 10, 64)
+		if err != nil || n < 0 {
+			return 0, fmt.Errorf("invalid PyPI base serial %q: %w", c.Value, domain.ErrInvalid)
+		}
+		if len(cfg.Platforms) != 0 {
+			return 0, nil
+		}
+		return n, nil
+	}
 	if c.Kind != cursorKind {
-		return 0, fmt.Errorf("expected %s cursor, got %s: %w", cursorKind, c.Kind, domain.ErrInvalid)
+		return 0, fmt.Errorf("invalid PyPI cursor kind %s: %w", c.Kind, domain.ErrInvalid)
 	}
 	serialText, digest, ok := strings.Cut(c.Value, ":")
 	if !ok || serialText == "" || digest == "" {

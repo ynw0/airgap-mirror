@@ -113,7 +113,7 @@ SQLite 不保存制品二进制。
 
 所有 Adapter 通过流式 `PlanSink` 输出 PublishUnit/Artifact，不返回百万级 slice。通用 Planner/Downloader/Pack/Importer/Publisher 不复制到 Adapter。
 
-- APT：按 `architectures`/`components`/`includeSource` 生成子集 Packages/Release；cursor 为 `apt-subset-v1`（上游 InRelease SHA 与筛选 canonical 的摘要）。上游 InRelease 只用于冻结与解析，不发布。pool artifact first；Agent 在 Release 落地后用 `signingKeyFile` 重签 InRelease/Release.gpg。
+- APT：从上游已签名的清单规划套件文件，cursor 为 `apt-release-snapshot-sha256`。发布前独立验证上游签名及清单中的文件。内网需要使用自管签名时，可在清点后使用 Agent 的 APT 签名功能。
 - PyPI：Simple API serial 做变更枚举；`platforms` 精确匹配 wheel platform tag，`includeSdist` 控制 sdist。cursor 为 `pypi-subset-v1`（serial 与筛选 canonical）。project 为 PublishUnit，生成子集 simple 页。
 - npm：replication `_changes` 到冻结 sequence，随后 fetch packument；tarball 验 SRI 并计算内部 SHA-256；package 为 PublishUnit。
 - Maven Generic：只有 provider 提供可枚举 index/manifest/API 时允许 full/incremental；filesystem Inventory 必须显式配置。

@@ -22,8 +22,14 @@ func scanMaintenanceJob(row interface{ Scan(...any) error }) (domain.Maintenance
 		&job.Kind,
 		&job.Status,
 		&execute,
+		&job.IncrementalInventory,
+		&job.HashMiBPerSecond,
+		&job.ReplacementApproved,
 		&job.ScannedObjects,
 		&job.ScannedBytes,
+		&job.CompletedProjects,
+		&job.TotalProjects,
+		&job.LastProject,
 		&job.CandidateObjects,
 		&job.CandidateBytes,
 		&job.AffectedObjects,
@@ -43,14 +49,33 @@ func scanMaintenanceJob(row interface{ Scan(...any) error }) (domain.Maintenance
 	return job, nil
 }
 
-const maintenanceSelect = `SELECT id,source_id,kind,status,execute,scanned_objects,scanned_bytes,candidate_objects,candidate_bytes,affected_objects,affected_bytes,temp_catalog_path,created_at,started_at,completed_at,error_text FROM maintenance_jobs`
+const maintenanceSelect = `SELECT id,source_id,kind,status,execute,incremental_inventory,hash_mib_per_second,EXISTS(SELECT 1 FROM repair_replacement_approvals ap JOIN repair_scans r ON r.job_id=ap.job_id JOIN sources src ON src.id=maintenance_jobs.source_id JOIN source_states st ON st.source_id=src.id WHERE ap.job_id=maintenance_jobs.id AND st.catalog_version=r.catalog_version AND src.updated_at=r.source_updated_at),scanned_objects,scanned_bytes,completed_projects,total_projects,last_project,candidate_objects,candidate_bytes,affected_objects,affected_bytes,temp_catalog_path,created_at,started_at,completed_at,error_text FROM maintenance_jobs`
 
 func (s *ServerStore) CreateMaintenanceJob(ctx context.Context, job domain.MaintenanceJob) error {
+	return s.createMaintenanceJob(ctx, job, nil)
+}
+
+// CreateMaintenanceJobForSource reserves the source only if the configuration
+// used for preflight still matches. The check and INSERT are one SQL statement.
+func (s *ServerStore) CreateMaintenanceJobForSource(ctx context.Context, job domain.MaintenanceJob, source domain.Source) error {
+	if source.ID != job.SourceID {
+		return domain.ErrInvalid
+	}
+	return s.createMaintenanceJob(ctx, job, &source)
+}
+
+func (s *ServerStore) createMaintenanceJob(ctx context.Context, job domain.MaintenanceJob, source *domain.Source) error {
 	if job.ID == "" || job.SourceID == "" {
 		return fmt.Errorf("maintenance job id/sourceId are required: %w", domain.ErrInvalid)
 	}
-	if job.Kind != domain.MaintenanceInventory && job.Kind != domain.MaintenanceGC {
+	if job.Kind != domain.MaintenanceInventory && job.Kind != domain.MaintenanceGC && job.Kind != domain.MaintenanceRepair {
 		return fmt.Errorf("unsupported maintenance kind %q: %w", job.Kind, domain.ErrInvalid)
+	}
+	if job.IncrementalInventory && job.Kind != domain.MaintenanceInventory {
+		return fmt.Errorf("incremental mode requires inventory: %w", domain.ErrInvalid)
+	}
+	if job.HashMiBPerSecond < 0 || job.HashMiBPerSecond > 1024 || (job.HashMiBPerSecond > 0 && job.Kind != domain.MaintenanceRepair) {
+		return fmt.Errorf("invalid integrity check speed: %w", domain.ErrInvalid)
 	}
 	if job.Status != domain.MaintenanceQueued {
 		return fmt.Errorf("new maintenance job must start QUEUED: %w", domain.ErrInvalid)
@@ -62,7 +87,17 @@ func (s *ServerStore) CreateMaintenanceJob(ctx context.Context, job domain.Maint
 	if job.Execute {
 		execute = 1
 	}
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO maintenance_jobs(id,source_id,kind,status,execute,created_at) VALUES(?,?,?,?,?,?)`, job.ID, job.SourceID, job.Kind, job.Status, execute, timeString(job.CreatedAt))
+	query := `INSERT INTO maintenance_jobs(id,source_id,kind,status,execute,incremental_inventory,hash_mib_per_second,created_at)`
+	args := []any{job.ID, job.SourceID, job.Kind, job.Status, execute, job.IncrementalInventory, job.HashMiBPerSecond, timeString(job.CreatedAt)}
+	if source == nil {
+		query += ` VALUES(?,?,?,?,?,?,?,?)`
+	} else {
+		query += ` SELECT ?,?,?,?,?,?,?,? FROM sources
+WHERE id=? AND type=? AND provider=? AND root_path=? AND upstream_url=? AND public_url=?
+  AND config_json IS ? AND updated_at=?`
+		args = append(args, source.ID, source.Type, source.Provider, source.RootPath, source.UpstreamURL, source.PublicURL, []byte(source.ConfigJSON), timeString(source.UpdatedAt))
+	}
+	result, err := s.DB.ExecContext(ctx, query, args...)
 	if err != nil {
 		lower := strings.ToLower(err.Error())
 		if strings.Contains(lower, "unique constraint") {
@@ -72,6 +107,11 @@ func (s *ServerStore) CreateMaintenanceJob(ctx context.Context, job domain.Maint
 			return fmt.Errorf("source has an active epoch; maintenance is blocked: %w", domain.ErrConflict)
 		}
 		return err
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return fmt.Errorf("软件源配置已变化，请刷新后重新启动维护任务: %w", domain.ErrConflict)
 	}
 	return nil
 }
@@ -171,3 +211,21 @@ func (s *ServerStore) SetMaintenanceCatalogPath(ctx context.Context, id, catalog
 }
 
 var _ ports.MaintenanceStore = (*ServerStore)(nil)
+
+func (s *ServerStore) UpdateInventoryCheckpoint(ctx context.Context, id string, p ports.MaintenanceProgress) error {
+	if p.ScannedObjects < 0 || p.ScannedBytes < 0 || p.CompletedProjects < 0 || p.TotalProjects < 0 ||
+		p.CompletedProjects > p.TotalProjects {
+		return fmt.Errorf("invalid PyPI checkpoint counters: %w", domain.ErrInvalid)
+	}
+	res, err := s.DB.ExecContext(ctx, `UPDATE maintenance_jobs
+SET scanned_objects=?,scanned_bytes=?,completed_projects=?,total_projects=?,last_project=?
+WHERE id=? AND kind=? AND status=?`, p.ScannedObjects, p.ScannedBytes,
+		p.CompletedProjects, p.TotalProjects, p.LastProject, id, domain.MaintenanceInventory, domain.MaintenanceRunning)
+	if err != nil {
+		return err
+	}
+	if count, _ := res.RowsAffected(); count != 1 {
+		return fmt.Errorf("PyPI inventory task is not running: %w", domain.ErrConflict)
+	}
+	return nil
+}

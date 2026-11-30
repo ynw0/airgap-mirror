@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/ynw0/airgap-mirror/internal/adapters/apt"
 	"github.com/ynw0/airgap-mirror/internal/domain"
 )
 
@@ -46,7 +45,11 @@ func (a *API) publicSources(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) publicAptKey(w http.ResponseWriter, r *http.Request) {
-	body, err := apt.PublishedPublicKey()
+	if a.Signer == nil {
+		writeError(w, http.StatusNotFound, "还没有可用的 APT 公钥")
+		return
+	}
+	body, err := a.Signer.ExportPublicKey(r.Context())
 	if err != nil {
 		writeError(w, http.StatusNotFound, "还没有可用的 APT 公钥")
 		return

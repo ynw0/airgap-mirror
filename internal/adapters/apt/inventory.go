@@ -99,6 +99,26 @@ func (a *Adapter) Inventory(ctx context.Context, req ports.InventoryRequest, sin
 		}
 	}
 
+	// 本地重签名会同时生成 Release、Release.gpg 和 InRelease。
+	// 即使当前配置使用其中一种模式，清点时也要把实际存在的签名文件算进账本。
+	optional := []string{"InRelease"}
+	if cfg.ReleaseMode == "inrelease" {
+		optional = []string{"Release", "Release.gpg"}
+	}
+	for _, name := range optional {
+		logical := path.Join(distBase, name)
+		body, info, readErr := repo.ReadFile(logical, 32<<20)
+		if errors.Is(readErr, os.ErrNotExist) {
+			continue
+		}
+		if readErr != nil {
+			return stats, readErr
+		}
+		if err = put(logical, int64(len(body)), shaHex(body), "", "", info.ModTime()); err != nil {
+			return stats, err
+		}
+	}
+
 	doc, err := parseRelease(plain)
 	if err != nil {
 		return stats, err
@@ -188,35 +208,16 @@ func (a *Adapter) Inventory(ctx context.Context, req ports.InventoryRequest, sin
 				return put(logicalPath, size, sum, rec["Package"], rec["Version"], updated)
 			}
 			if sourceIndex {
-				dir := rec["Directory"]
-				checks := rec["Checksums-Sha256"]
-				if dir == "" || checks == "" {
-					return fmt.Errorf("Sources record missing Directory/Checksums-Sha256: %w", domain.ErrInvalid)
-				}
-				for _, line := range strings.Split(checks, "\n") {
-					fields := strings.Fields(line)
-					if len(fields) != 3 || !validSHA256(fields[0]) {
-						return domain.ErrInvalid
-					}
-					size, parseErr := strconv.ParseInt(fields[1], 10, 64)
-					if parseErr != nil || size < 0 {
-						return domain.ErrInvalid
-					}
-					logicalPath := path.Clean(path.Join(dir, fields[2]))
-					if strings.HasPrefix(logicalPath, "../") || strings.HasPrefix(logicalPath, "/") {
-						return domain.ErrInvalid
-					}
+				return sourcePackageFiles(rec, func(logicalPath string, size int64, sum string) error {
 					updated, statErr := verifyStat(logicalPath, size)
 					if errors.Is(statErr, errNotOnDisk) {
-						continue
+						return nil
 					}
 					if statErr != nil {
 						return statErr
 					}
-					if putErr := put(logicalPath, size, strings.ToLower(fields[0]), rec["Package"], rec["Version"], updated); putErr != nil {
-						return putErr
-					}
-				}
+					return put(logicalPath, size, sum, rec["Package"], rec["Version"], updated)
+				})
 			}
 			return nil
 		})
@@ -226,7 +227,7 @@ func (a *Adapter) Inventory(ctx context.Context, req ports.InventoryRequest, sin
 		_, _ = io.Copy(io.Discard, tee)
 		closeErr := f.Close()
 		if err != nil {
-			return stats, err
+			return stats, fmt.Errorf("无法解析 APT 索引 %s: %w", logical, err)
 		}
 		if closeErr != nil {
 			return stats, closeErr

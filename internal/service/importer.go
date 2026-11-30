@@ -2,10 +2,12 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/ynw0/airgap-mirror/internal/domain"
@@ -64,6 +66,18 @@ func (i ImportService) CommitPack(ctx context.Context, sessionID, packID string)
 	if err != nil {
 		return err
 	}
+	var repair approvedRepairStore
+	if source.Type == domain.SourcePyPI && source.Provider == "pypi" {
+		if store, ok := i.Store.(approvedRepairStore); ok {
+			enabled, checkErr := store.HasApprovedRepair(ctx, source.ID, sess.EpochID)
+			if checkErr != nil {
+				return checkErr
+			}
+			if enabled {
+				repair = store
+			}
+		}
+	}
 	r, err := pack.Open(ip.StagingPath)
 	if err != nil {
 		return err
@@ -81,6 +95,8 @@ func (i ImportService) CommitPack(ctx context.Context, sessionID, packID string)
 		if err = i.Store.TransitionBatch(ctx, batch.ID, domain.BatchImporting, ""); err != nil {
 			return err
 		}
+	} else if batch.Status != domain.BatchImporting {
+		return fmt.Errorf("batch status %s does not permit file installation: %w", batch.Status, domain.ErrConflict)
 	}
 	sess.Status = "IMPORTING"
 	sess.UpdatedAt = i.now()
@@ -98,6 +114,9 @@ func (i ImportService) CommitPack(ctx context.Context, sessionID, packID string)
 		}
 		if m.Artifact.Operation == domain.ArtifactDelete && !m.Artifact.Metadata {
 			return fmt.Errorf("physical artifact deletion is reserved for GC: %w", domain.ErrInvalid)
+		}
+		if source.Type == domain.SourceAPT && !m.Artifact.Metadata && !strings.HasPrefix(rec.LogicalPath, "pool/") {
+			return fmt.Errorf("APT 非元数据文件必须位于 pool/ 目录: %w", domain.ErrInvalid)
 		}
 		var staged string
 		switch {
@@ -126,8 +145,31 @@ func (i ImportService) CommitPack(ctx context.Context, sessionID, packID string)
 			if i.Installer == nil {
 				return fmt.Errorf("artifact installer required")
 			}
-			if _, e = i.Installer.Install(ctx, source, rec, body); e != nil {
-				return e
+			repaired := false
+			if repair != nil && strings.HasPrefix(rec.LogicalPath, "packages/") {
+				evidence, checkErr := repair.ApprovedRepairEvidence(ctx, source.ID, sess.EpochID, rec.LogicalPath, rec.ContentLength, rec.SHA256)
+				if checkErr == nil {
+					// Never replace a file merely because the offline manifest
+					// says it is damaged. The server must authorize that identity.
+					result, repairErr := repairVerifiedPackage(ctx, source, rec, body, evidence, func(publish func() error) error {
+						return repair.GuardApprovedRepair(ctx, source.ID, sess.EpochID, evidence, publish)
+					})
+					if repairErr != nil {
+						return repairErr
+					}
+					repaired = true
+					if !result.Skipped {
+						id, _ := domain.NewID()
+						_ = i.Store.WriteAudit(ctx, domain.AuditEvent{ID: id, Kind: "package_repaired", SourceID: source.ID, EpochID: sess.EpochID, BatchID: sess.BatchID, Message: "verified package repair: " + rec.LogicalPath + "; report=" + evidence.JobID, CreatedAt: i.now()})
+					}
+				} else if !errors.Is(checkErr, domain.ErrNotFound) {
+					return checkErr
+				}
+			}
+			if !repaired {
+				if _, e = i.Installer.Install(ctx, source, rec, body); e != nil {
+					return e
+				}
 			}
 		}
 		c := domain.CatalogEntry{SourceID: m.Artifact.SourceID, LogicalPath: m.Artifact.LogicalPath, Size: m.Artifact.Size, SHA256: m.Artifact.SHA256, PackageKey: m.Artifact.PackageKey, Version: m.Artifact.Version, Attributes: m.Artifact.Attributes, UpdatedAt: i.now()}
@@ -273,6 +315,15 @@ func (i ImportService) cleanupCompletedEpochStaging(ctx context.Context, sourceI
 		}
 		if err = removeEpochStaging(source.RootPath, ep.ID); err != nil {
 			return err
+		}
+		sessions, err := i.Store.ListImportSessionsByEpoch(ctx, ep.ID)
+		if err != nil {
+			return err
+		}
+		for _, sess := range sessions {
+			if err = removeStagingDir(sess.StagingPath); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
