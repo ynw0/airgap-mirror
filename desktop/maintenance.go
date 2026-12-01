@@ -106,6 +106,13 @@ func (a *App) ExportRepairCapsule(sourceID, jobID, destination string) (StateExp
 	return StateExportResult{Path: destination, Export: exported}, nil
 }
 
+func (a *App) CancelExportJob(id string) error {
+	agent, err := a.agentRef()
+	if err != nil {
+		return err
+	}
+	return agent.CancelExportJob(a.ctx, id)
+}
 func (a *App) ListExportJobs() ([]domain.ExportJob, error) {
 	agent, err := a.agentRef()
 	if err != nil {

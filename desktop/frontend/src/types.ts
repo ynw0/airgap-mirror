@@ -98,7 +98,7 @@ export interface RepairIssuesPage { items: RepairIssue[]; next: string }
 
 export interface ExportJob {
   id: string; sourceIds: string[]; repairJobId?: string;
-  status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED';
+  status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
   stage: string; completedSources: number; totalSources: number;
   capsule?: StateCapsule; name?: string; download?: string; errorText?: string;
   createdAt: string; updatedAt: string;

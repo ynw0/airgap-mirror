@@ -5,9 +5,11 @@ import type {
 } from './types'
 
 type AppBridge = {
+  GetArchiveSettings(server: boolean): Promise<{months: number; directory: string}>
+  SetArchiveMonths(server: boolean, months: number): Promise<void>
+  RecordActivity(action: string, state: string): Promise<void>
   Bootstrap(): Promise<Bootstrap>
   ConnectAgent(baseURL: string, token: string): Promise<AgentOverview>
-  ConnectWithPassword(baseURL: string, username: string, password: string): Promise<AgentOverview>
   DiagnoseAgent(baseURL: string, token: string): Promise<ConnectionCheck[]>
   RefreshAgent(): Promise<AgentOverview>
   DisconnectAgent(): Promise<void>
@@ -16,6 +18,7 @@ type AppBridge = {
   DeleteSource(id: string): Promise<AgentOverview>
   ListAgentEpochs(sourceID: string): Promise<Epoch[]>
   CancelEpoch(epochID: string): Promise<AgentOverview>
+  CancelExportJob(id: string): Promise<void>
   ListExportJobs(): Promise<ExportJob[]>
   DownloadExportJob(id: string, destination: string): Promise<void>
   ReclaimCatalogHistory(sourceID: string): Promise<CatalogReclaimResult>

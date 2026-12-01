@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -112,7 +113,39 @@ func (w *Workspace) Close() error {
 }
 
 func (w *Workspace) ImportCapsule(ctx context.Context, capsulePath string) (ImportedCapsule, error) {
-	imported, err := ImportStateCapsule(ctx, capsulePath, w.Root)
+	archive, err := openCapsuleArchive(capsulePath)
+	if err != nil {
+		return ImportedCapsule{}, err
+	}
+	defer archive.Close()
+	existing, err := w.LoadCapsule(ctx, archive.state.ID)
+	if err == nil {
+		// 手动重新打开时核对清单和账本，沿用同一状态文件的下载记录。
+		selected, err := json.Marshal(archive.state)
+		if err != nil {
+			return ImportedCapsule{}, err
+		}
+		saved, err := json.Marshal(existing.Capsule)
+		if err != nil {
+			return ImportedCapsule{}, err
+		}
+		if !bytes.Equal(selected, saved) {
+			return ImportedCapsule{}, fmt.Errorf("状态文件编号相同但内容不同: %w", domain.ErrConflict)
+		}
+		for _, cat := range archive.catalogs {
+			if err := ctx.Err(); err != nil {
+				return ImportedCapsule{}, err
+			}
+			if err := copyCheckedCatalog(archive.files[cat.File], cat, io.Discard); err != nil {
+				return ImportedCapsule{}, err
+			}
+		}
+		return existing, nil
+	}
+	if !errors.Is(err, domain.ErrNotFound) {
+		return ImportedCapsule{}, err
+	}
+	imported, err := archive.extract(ctx, w.Root)
 	if err != nil {
 		return ImportedCapsule{}, err
 	}
@@ -310,8 +343,8 @@ func (w *Workspace) CancelLocalEpoch(ctx context.Context, epochID string) error 
 	if err != nil {
 		return err
 	}
-	if epoch.Status != domain.EpochPlanned && epoch.Status != domain.EpochDownloading {
-		return fmt.Errorf("只能取消尚未下载完成的任务: %w", domain.ErrConflict)
+	if epoch.Status != domain.EpochPlanned && epoch.Status != domain.EpochDownloading && epoch.Status != domain.EpochTransferring {
+		return fmt.Errorf("只能取消尚未进入导入流程的任务: %w", domain.ErrConflict)
 	}
 	batches, err := w.Store.ListBatches(ctx, epochID)
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ynw0/airgap-mirror/internal/logarchive"
 	"net"
 	"net/http"
 	"net/url"
@@ -23,13 +24,17 @@ import (
 type App struct {
 	ctx context.Context
 
-	mu         sync.RWMutex
-	workspace  *mirrorclient.Workspace
-	agent      *mirrorclient.AgentClient
-	startupErr error
+	mu          sync.RWMutex
+	workspace   *mirrorclient.Workspace
+	archive     *logarchive.Archive
+	stopArchive context.CancelFunc
+	archiveDone chan struct{}
+	agent       *mirrorclient.AgentClient
+	startupErr  error
 
 	opsMu           sync.Mutex
 	downloadCancels map[string]context.CancelFunc
+	downloadDone    map[string]chan struct{}
 	transferCancels map[string]context.CancelFunc
 	reportCancels   map[string]context.CancelFunc
 }
@@ -37,6 +42,7 @@ type App struct {
 func NewApp() *App {
 	return &App{
 		downloadCancels: make(map[string]context.CancelFunc),
+		downloadDone:    make(map[string]chan struct{}),
 		transferCancels: make(map[string]context.CancelFunc),
 		reportCancels:   make(map[string]context.CancelFunc),
 	}
@@ -49,6 +55,17 @@ func (a *App) startup(ctx context.Context) {
 		root = filepath.Join(root, "AirgapMirror")
 		var workspace *mirrorclient.Workspace
 		workspace, err = mirrorclient.OpenWorkspace(ctx, root, nil)
+		if err == nil {
+			a.archive, err = logarchive.Open(ctx, workspace.DB, filepath.Join(root, "logs", "archive"), false)
+			if err != nil {
+				_ = workspace.Close()
+			} else {
+				var archiveCtx context.Context
+				archiveCtx, a.stopArchive = context.WithCancel(ctx)
+				a.archiveDone = make(chan struct{})
+				go func() { defer close(a.archiveDone); a.archive.Run(archiveCtx) }()
+			}
+		}
 		if err == nil {
 			a.mu.Lock()
 			a.workspace = workspace
@@ -63,6 +80,10 @@ func (a *App) startup(ctx context.Context) {
 }
 
 func (a *App) shutdown(context.Context) {
+	if a.stopArchive != nil {
+		a.stopArchive()
+		<-a.archiveDone
+	}
 	a.opsMu.Lock()
 	for _, cancel := range a.downloadCancels {
 		cancel()
@@ -235,24 +256,6 @@ func (a *App) ConnectAgent(baseURL, token string) (AgentOverview, error) {
 	return overview, nil
 }
 
-func (a *App) ConnectWithPassword(baseURL, username, password string) (AgentOverview, error) {
-	agent, err := mirrorclient.NewAgent(baseURL, "", http.DefaultClient)
-	if err != nil {
-		return AgentOverview{}, err
-	}
-	if err = agent.Login(a.ctx, username, password); err != nil {
-		return AgentOverview{}, err
-	}
-	overview, err := loadAgentOverview(a.ctx, agent)
-	if err != nil {
-		return AgentOverview{}, err
-	}
-	a.mu.Lock()
-	a.agent = agent
-	a.mu.Unlock()
-	return overview, nil
-}
-
 func (a *App) RefreshAgent() (AgentOverview, error) {
 	agent, err := a.agentRef()
 	if err != nil {
@@ -389,14 +392,40 @@ func (a *App) ProbeSource(capsuleID, sourceID, upstreamURL, indexURL string) (do
 }
 
 func (a *App) CancelLocalEpoch(epochID string) error {
-	a.opsMu.Lock()
-	defer a.opsMu.Unlock()
-	if len(a.downloadCancels) != 0 || len(a.transferCancels) != 0 {
-		return fmt.Errorf("请先暂停当前下载或导入: %w", domain.ErrConflict)
-	}
 	workspace, err := a.workspaceRef()
 	if err != nil {
 		return err
+	}
+	batches, err := workspace.Store.ListBatches(a.ctx, epochID)
+	if err != nil {
+		return err
+	}
+	a.opsMu.Lock()
+	if len(a.transferCancels) > 0 {
+		a.opsMu.Unlock()
+		return fmt.Errorf("请先暂停当前导入: %w", domain.ErrConflict)
+	}
+	var pending []chan struct{}
+	for _, b := range batches {
+		if stop := a.downloadCancels[b.ID]; stop != nil {
+			stop()
+			pending = append(pending, a.downloadDone[b.ID])
+		}
+	}
+	a.opsMu.Unlock()
+	for _, done := range pending {
+		select {
+		case <-done:
+		case <-a.ctx.Done():
+			return a.ctx.Err()
+		}
+	}
+	a.opsMu.Lock()
+	defer a.opsMu.Unlock()
+	for _, b := range batches {
+		if a.downloadCancels[b.ID] != nil || a.transferCancels[b.ID] != nil {
+			return domain.ErrConflict
+		}
 	}
 	return workspace.CancelLocalEpoch(a.ctx, epochID)
 }
@@ -450,9 +479,13 @@ func (a *App) beginDownload(batchID string) (context.Context, func(), error) {
 	}
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.downloadCancels[batchID] = cancel
+	done := make(chan struct{})
+	a.downloadDone[batchID] = done
 	cleanup := func() {
 		a.opsMu.Lock()
 		delete(a.downloadCancels, batchID)
+		delete(a.downloadDone, batchID)
+		close(done)
 		a.opsMu.Unlock()
 		cancel()
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/ynw0/airgap-mirror/internal/domain"
@@ -14,6 +15,7 @@ type ExportJobStore interface {
 	CreateExportJob(context.Context, domain.ExportJob) error
 	GetExportJob(context.Context, string) (domain.ExportJob, error)
 	ListExportJobs(context.Context) ([]domain.ExportJob, error)
+	CancelExportJob(context.Context, string) error
 	RecoverExportJobs(context.Context) error
 	ClaimExportJob(context.Context) (domain.ExportJob, error)
 	UpdateExportJob(context.Context, string, string, int) error
@@ -23,6 +25,9 @@ type ExportJobStore interface {
 type ExportJobs struct {
 	Store    ExportJobStore
 	Capsules CapsuleService
+	mu       sync.Mutex
+	activeID string
+	stop     context.CancelFunc
 }
 
 func (e *ExportJobs) Enqueue(ctx context.Context, ids []string, repair string) (domain.ExportJob, error) {
@@ -71,11 +76,23 @@ func (e *ExportJobs) Run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		e.mu.Lock()
 		j, err := e.Store.ClaimExportJob(ctx)
+		var jobCtx context.Context
 		if err == nil {
-			cap, _, runErr := e.Capsules.exportJob(ctx, j.SourceIDs, j.RepairJobID, j.ID, func(stage string, done int) error {
+			jobCtx, e.stop = context.WithCancel(ctx)
+			e.activeID = j.ID
+		}
+		e.mu.Unlock()
+		if err == nil {
+			cap, _, runErr := e.Capsules.exportJob(jobCtx, j.SourceIDs, j.RepairJobID, j.ID, func(stage string, done int) error {
 				return e.Store.UpdateExportJob(ctx, j.ID, stage, done)
 			})
+			e.mu.Lock()
+			e.stop()
+			e.stop = nil
+			e.activeID = ""
+			e.mu.Unlock()
 			if ctx.Err() != nil {
 				return
 			} // startup recovery requeues the unfinished job
@@ -115,6 +132,17 @@ func (e *ExportJobs) Run(ctx context.Context) {
 	}
 }
 
+func (e *ExportJobs) Cancel(ctx context.Context, id string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.Store.CancelExportJob(ctx, id); err != nil {
+		return err
+	}
+	if e.activeID == id && e.stop != nil {
+		e.stop()
+	}
+	return nil
+}
 func (e *ExportJobs) Get(ctx context.Context, id string) (domain.ExportJob, error) {
 	if id == "" {
 		return domain.ExportJob{}, fmt.Errorf("job id required: %w", domain.ErrInvalid)

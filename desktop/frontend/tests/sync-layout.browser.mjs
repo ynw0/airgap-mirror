@@ -36,6 +36,9 @@ try {
       const capsule = {id:'114840ec-0000-0000-0000-000000001042',exportedAt:'2026-11-27T07:50:15Z',schemaVersion:1,sources:[{source,state:{sourceId:source.id,liveCursor:{kind:'',value:''},liveObjects:100,liveBytes:1000,catalogVersion:1,updatedAt:'2026-11-27T07:50:15Z'}}]}
       window.go = {main:{App:{
         Bootstrap:async()=>({workspaceRoot:'C:/airgap',capsules:[capsule]}),
+        RecordActivity:async()=>{},
+        PickCapsuleFile:async()=>'C:/test/repo.mstate',
+        ImportCapsule:async()=>({capsule}),
         ListEpochs:async()=>[],
         ProbeSource:async(...args)=>{window.lastProbe=args;return {cursor:{kind:'apt-release-snapshot-sha256',value:'abc'},observedAt:'2026-11-27T07:50:15Z'}}
       }}}
@@ -46,6 +49,8 @@ try {
     page.on('pageerror', err => errors.push(err.message))
     await page.goto(base)
     await page.getByRole('navigation', {name:'应用导航'}).getByRole('button',{name:/联网下载/}).click()
+    assert.equal(await page.getByLabel('状态文件', {exact:true}).inputValue(), '')
+    await page.getByRole('button',{name:'打开状态文件',exact:true}).click()
     await page.locator('#sync-upstream-url').waitFor()
     const select = page.getByRole('combobox', {name:'选择官方源或镜像站'})
     const mirror = 'https://mirrors.tuna.tsinghua.edu.cn/debian'
@@ -53,7 +58,7 @@ try {
     assert.equal(await page.locator('#sync-upstream-url').inputValue(), mirror)
     const layout = await page.locator('.sync-selector').evaluate(card => {
       const rect = e => {const r=e.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}}
-      const fields = [...card.querySelectorAll('.sync-source-fields select')].map(rect)
+      const fields = [...card.querySelectorAll('.sync-source-fields input, .sync-source-fields select')].map(rect)
       const url = rect(card.querySelector('#sync-upstream-url'))
       const actions = [...card.querySelectorAll('.sync-check-buttons button')].map(button=>{
         const range=document.createRange();range.selectNodeContents(button)

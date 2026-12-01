@@ -2,8 +2,10 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ynw0/airgap-mirror/internal/domain"
@@ -11,6 +13,39 @@ import (
 
 const exportJobSelect = `SELECT id,source_ids,repair_job_id,status,stage,completed_sources,total_sources,result_json,error_text,created_at,updated_at FROM state_export_jobs`
 
+// 旧表的状态约束需允许 CANCELLED，原有导出结果随表迁移。
+func migrateExportCancellation(ctx context.Context, db *sql.DB) error {
+	var ddl string
+	if err := db.QueryRowContext(ctx, "SELECT sql FROM sqlite_master WHERE type='table' AND name='state_export_jobs'").Scan(&ddl); err != nil {
+		return err
+	}
+	if strings.Contains(ddl, "'CANCELLED'") {
+		return nil
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	ddl = strings.Replace(ddl, "state_export_jobs", "state_export_jobs_next", 1)
+	ddl = strings.Replace(ddl, "'FAILED'", "'FAILED','CANCELLED'", 1)
+	for _, q := range []string{ddl, "INSERT INTO state_export_jobs_next SELECT * FROM state_export_jobs", "DROP TABLE state_export_jobs", "ALTER TABLE state_export_jobs_next RENAME TO state_export_jobs", "CREATE INDEX ix_state_export_status ON state_export_jobs(status,created_at)"} {
+		if _, err = tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+func (s *ServerStore) CancelExportJob(ctx context.Context, id string) error {
+	res, err := s.DB.ExecContext(ctx, "UPDATE state_export_jobs SET status='CANCELLED',stage='已取消',updated_at=? WHERE id=? AND status IN('QUEUED','RUNNING')", timeString(time.Now()), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return domain.ErrConflict
+	}
+	return nil
+}
 func scanExportJob(row interface{ Scan(...any) error }) (domain.ExportJob, error) {
 	var j domain.ExportJob
 	var ids, result []byte

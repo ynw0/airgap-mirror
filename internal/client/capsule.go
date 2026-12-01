@@ -143,6 +143,20 @@ func extractCatalog(ctx context.Context, zf *zip.File, descriptor domain.Capsule
 			_ = os.Remove(destination)
 		}
 	}()
+	if err = copyCheckedCatalog(zf, descriptor, out); err != nil {
+		return err
+	}
+	if err = out.Sync(); err != nil {
+		return err
+	}
+	if err = out.Close(); err != nil {
+		return err
+	}
+	ok = true
+	return nil
+}
+
+func copyCheckedCatalog(zf *zip.File, descriptor domain.CapsuleCatalog, out io.Writer) error {
 	in, err := zf.Open()
 	if err != nil {
 		return err
@@ -159,48 +173,66 @@ func extractCatalog(ctx context.Context, zf *zip.File, descriptor domain.Capsule
 	if got := hex.EncodeToString(h.Sum(nil)); !strings.EqualFold(got, descriptor.SHA256) {
 		return fmt.Errorf("catalog %s sha256 mismatch: %w", descriptor.File, domain.ErrConflict)
 	}
-	if err = out.Sync(); err != nil {
-		return err
-	}
-	if err = out.Close(); err != nil {
-		return err
-	}
-	ok = true
 	return nil
 }
 
-func ImportStateCapsule(ctx context.Context, capsulePath, workspaceRoot string) (ImportedCapsule, error) {
-	var out ImportedCapsule
-	if capsulePath == "" || workspaceRoot == "" {
-		return out, fmt.Errorf("capsule path and workspace root are required: %w", domain.ErrInvalid)
-	}
+type capsuleArchive struct {
+	*zip.ReadCloser
+	state    domain.StateCapsule
+	files    map[string]*zip.File
+	catalogs map[string]domain.CapsuleCatalog
+}
+
+func openCapsuleArchive(capsulePath string) (archive *capsuleArchive, err error) {
 	zr, err := zip.OpenReader(capsulePath)
 	if err != nil {
-		return out, err
+		return nil, err
 	}
-	defer zr.Close()
+	defer func() {
+		if err != nil {
+			_ = zr.Close()
+		}
+	}()
 	files, err := capsuleFileMap(zr)
 	if err != nil {
-		return out, err
+		return nil, err
 	}
 	stateFile := files["state.json"]
 	if stateFile == nil {
-		return out, fmt.Errorf("State Capsule missing state.json: %w", domain.ErrInvalid)
+		return nil, fmt.Errorf("State Capsule missing state.json: %w", domain.ErrInvalid)
 	}
 	cap, err := readCapsuleState(stateFile)
 	if err != nil {
-		return out, err
+		return nil, err
 	}
 	catalogs, err := validateCapsuleManifest(cap, files)
 	if err != nil {
-		return out, err
+		return nil, err
 	}
+	return &capsuleArchive{ReadCloser: zr, state: cap, files: files, catalogs: catalogs}, nil
+}
+
+func ImportStateCapsule(ctx context.Context, capsulePath, workspaceRoot string) (ImportedCapsule, error) {
+	archive, err := openCapsuleArchive(capsulePath)
+	if err != nil {
+		return ImportedCapsule{}, err
+	}
+	defer archive.Close()
+	return archive.extract(ctx, workspaceRoot)
+}
+
+func (archive *capsuleArchive) extract(ctx context.Context, workspaceRoot string) (ImportedCapsule, error) {
+	var out ImportedCapsule
+	if workspaceRoot == "" {
+		return out, domain.ErrInvalid
+	}
+	cap, catalogs, files := archive.state, archive.catalogs, archive.files
 	base := filepath.Join(workspaceRoot, "capsules")
-	if err = os.MkdirAll(base, 0755); err != nil {
+	if err := os.MkdirAll(base, 0755); err != nil {
 		return out, err
 	}
 	final := filepath.Join(base, cap.ID)
-	if _, err = os.Stat(final); err == nil {
+	if _, err := os.Stat(final); err == nil {
 		return out, fmt.Errorf("State Capsule %s is already imported: %w", cap.ID, domain.ErrConflict)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return out, err

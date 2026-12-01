@@ -8,11 +8,11 @@ cd airgap-mirror-linux-amd64
 sudo ./scripts/install-agent.sh
 ```
 
-安装会换上程序、重启服务，并在已启用的镜像网站里补上 `/mirror-list`。原来的软件目录别名和已有密码文件不动。Apache 配置检查失败时，会恢复刚才的网站文件。
+安装会换上程序、重启服务，并在已启用的镜像网站里补上 `/mirror-list`。原来的软件目录别名和已有令牌配置不动。Apache 配置检查失败时，会恢复刚才的网站文件。
 
 浏览器打开 `http://127.0.0.1:8787/`。别的电脑打开 `http://mirror.costar.com/mirror-control/`。不登录的源列表在 `http://mirror.costar.com/mirror-list`。
 
-账号是 `admin`。密码在 `/etc/airgap-mirror/agent.env`：有 `AIRGAP_MIRROR_PASSWORD` 用它，没有就用 `AIRGAP_MIRROR_TOKEN`。
+管理端使用 `/etc/airgap-mirror/agent.env` 中的 `AIRGAP_MIRROR_TOKEN` 连接。
 
 不要从别的电脑连接 `IP:8787`。8787 只监听服务器自己。网站地址不要漏掉 `/mirror-control/`。
 

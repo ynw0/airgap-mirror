@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ynw0/airgap-mirror/internal/logarchive"
 	"io"
 	"net/http"
 	"net/url"
@@ -150,20 +151,6 @@ func (c *AgentClient) Health(ctx context.Context) error {
 	if payload.Status != "ok" {
 		return fmt.Errorf("agent health status %q: %w", payload.Status, domain.ErrInvalid)
 	}
-	return nil
-}
-
-func (c *AgentClient) Login(ctx context.Context, username, password string) error {
-	var out struct {
-		Token string `json:"token"`
-	}
-	if err := c.jsonRequest(ctx, http.MethodPost, "/api/v1/login", map[string]string{"username": username, "password": password}, &out); err != nil {
-		return err
-	}
-	if out.Token == "" {
-		return fmt.Errorf("登录没有返回口令: %w", domain.ErrInvalid)
-	}
-	c.Token = out.Token
 	return nil
 }
 
@@ -346,7 +333,7 @@ func (c *AgentClient) exportStateJob(ctx context.Context, request map[string]any
 				return StateExport{}, domain.ErrConflict
 			}
 			return StateExport{Capsule: *j.Capsule, Name: j.Name, Download: j.Download}, nil
-		case "FAILED":
+		case "FAILED", "CANCELLED":
 			return StateExport{}, fmt.Errorf("状态文件导出失败（任务 %s）：%s", id, j.ErrorText)
 		case "QUEUED", "RUNNING":
 		default:
@@ -364,6 +351,17 @@ func (c *AgentClient) exportStateJob(ctx context.Context, request map[string]any
 	}
 }
 
+func (c *AgentClient) ArchiveSettings(ctx context.Context) (logarchive.Settings, error) {
+	var s logarchive.Settings
+	err := c.jsonRequest(ctx, http.MethodGet, "/api/v1/logs/settings", nil, &s)
+	return s, err
+}
+func (c *AgentClient) SetArchiveMonths(ctx context.Context, months int) error {
+	return c.jsonRequest(ctx, http.MethodPut, "/api/v1/logs/settings", map[string]int{"months": months}, nil)
+}
+func (c *AgentClient) CancelExportJob(ctx context.Context, id string) error {
+	return c.jsonRequest(ctx, http.MethodPost, "/api/v1/state/export-jobs/"+url.PathEscape(id)+"/cancel", nil, nil)
+}
 func (c *AgentClient) ListExportJobs(ctx context.Context) ([]domain.ExportJob, error) {
 	var out []domain.ExportJob
 	err := c.jsonRequest(ctx, http.MethodGet, "/api/v1/state/export-jobs", nil, &out)

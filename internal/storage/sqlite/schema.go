@@ -33,7 +33,10 @@ func InitServer(ctx context.Context, db *sql.DB) error {
 	if err := migrateIntegritySchema(ctx, db); err != nil {
 		return err
 	}
-	return migrateIncrementalInventory(ctx, db)
+	if err := migrateIncrementalInventory(ctx, db); err != nil {
+		return err
+	}
+	return migrateExportCancellation(ctx, db)
 }
 
 // widenSourceTypes 给已经建好的库补上 conda、gradle、jenkins。SQLite 不能直接改检查约束。

@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { app, onEvent } from '../backend'
 import { canCancelDownload, DownloadHistory } from '../components/DownloadHistory'
 import { sourceConfig, upstreamChoices } from '../upstreamPresets'
-import { errorText, formatBytes, formatCount, formatDate, shortID, statusLabel } from '../format'
+import { errorText, formatBytes, formatCount, shortID, statusLabel } from '../format'
 import type { Batch, BatchDownloadProgress, Epoch, EpochView, StateCapsule, SyncPlan, UpstreamState } from '../types'
 
-type Props = { capsules: StateCapsule[]; onCapsules: (items: StateCapsule[]) => void }
+type Props = { onOpened: (capsule: StateCapsule) => void }
 
 const GIB = 1024 ** 3
 const PAGE_SIZE = 36
@@ -13,9 +13,10 @@ const closedTask = (task: Epoch) => ['COMPLETE', 'FAILED', 'CANCELLED'].includes
 type OnlineAddress = { upstream: string; index: string; mirrors: string; timeout: number; retries: number }
 function duration(seconds: number) { if (!Number.isFinite(seconds) || seconds < 0) return '—'; if (seconds < 60) return `${Math.ceil(seconds)} 秒`; if (seconds < 3600) return `${Math.ceil(seconds / 60)} 分钟`; if (seconds < 86400) return `${(seconds / 3600).toFixed(1)} 小时`; return `${(seconds / 86400).toFixed(1)} 天` }
 
-export function InternetSyncPage({ capsules, onCapsules }: Props) {
-  const [capsuleID, setCapsuleID] = useState(capsules[0]?.id ?? '')
-  const capsule = useMemo(() => capsules.find(x => x.id === capsuleID) ?? null, [capsules, capsuleID])
+export function InternetSyncPage({ onOpened }: Props) {
+  const [opened, setOpened] = useState<{ capsule: StateCapsule; name: string } | null>(null)
+  const capsule = opened?.capsule
+  const capsuleID = capsule?.id ?? ''
   const [sourceID, setSourceID] = useState('')
   const [probe, setProbe] = useState<UpstreamState | null>(null)
   const [plan, setPlan] = useState<SyncPlan | null>(null)
@@ -24,7 +25,7 @@ export function InternetSyncPage({ capsules, onCapsules }: Props) {
   const [destination, setDestination] = useState('')
   const [batchGiB, setBatchGiB] = useState(8)
   const [packGiB, setPackGiB] = useState(1)
-  const [concurrency, setConcurrency] = useState(4)
+  const [concurrency, setConcurrency] = useState(() => { const n = Number(localStorage.getItem('download-concurrency')); return Number.isInteger(n) && n >= 1 && n <= 16 ? n : 4 })
   const [progress, setProgress] = useState<Record<string, BatchDownloadProgress>>({})
   const [downloadErrors, setDownloadErrors] = useState<Record<string, string>>({})
   const samples = useRef<Record<string, { bytes: number; at: number; rate: number }>>({})
@@ -59,9 +60,6 @@ export function InternetSyncPage({ capsules, onCapsules }: Props) {
   const historyReady = validSource && historyState.key === historyKey && historyState.ok
   const locked = busy || running.size > 0
 
-  useEffect(() => {
-    if (!capsuleID && capsules[0]) setCapsuleID(capsules[0].id)
-  }, [capsules, capsuleID])
   useEffect(() => {
     const first = capsule?.sources[0]?.source.id ?? ''
     if (!capsule?.sources.some(x => x.source.id === sourceID)) setSourceID(first)
@@ -114,13 +112,14 @@ export function InternetSyncPage({ capsules, onCapsules }: Props) {
     return () => { disposed = true; window.clearInterval(timer) }
   }, [running])
 
-  async function reloadCapsules() { const items = await app().ListCapsules(); onCapsules(items); if (!capsuleID && items[0]) setCapsuleID(items[0].id) }
   async function importCapsule() {
     setBusy(true); setPendingAction('open'); setMessage('')
     try {
       const path = await app().PickCapsuleFile(); if (!path) return
       const imported = await app().ImportCapsule(path)
-      await reloadCapsules(); setCapsuleID(imported.capsule.id); setMessage('已打开状态文件。请选择要更新的软件源。')
+      setOpened({ capsule: imported.capsule, name: path.split(/[\\/]/).pop() || path })
+      onOpened(imported.capsule)
+      setMessage('已打开状态文件。请选择要更新的软件源。')
     } catch (e) { setMessage(errorText(e)) } finally { setBusy(false); setPendingAction('') }
   }
   async function probeSource() {
@@ -161,14 +160,13 @@ export function InternetSyncPage({ capsules, onCapsules }: Props) {
   async function refreshHistory() {
     setHistory(await app().ListEpochs(capsuleID, sourceID) ?? [])
   }
-  async function changeTask(task: Epoch, remove: boolean) {
-    if (locked || !window.confirm(remove ? '删除这条任务记录？磁盘上的下载文件将保留。' : '取消此下载任务？磁盘上的下载文件将保留。')) return
+  async function changeTask(task: Epoch) {
+    if ((locked && !running.size) || !window.confirm('取消此下载任务？已保存的文件将保留。')) return
     setBusy(true)
     try {
-      if (remove) await app().DeleteLocalEpoch(task.id)
-      else await app().CancelLocalEpoch(task.id)
+      await app().CancelLocalEpoch(task.id)
       if (epochView?.epoch.id === task.id) { setEpochView(null); setPlan(null) }
-      setMessage(remove ? '已删除下载任务记录。' : '已取消下载任务。')
+      setMessage('已取消下载任务。')
       await refreshHistory()
     } catch (e) { setMessage(errorText(e)) } finally { setBusy(false) }
   }
@@ -244,7 +242,7 @@ export function InternetSyncPage({ capsules, onCapsules }: Props) {
     {message && <div className="notice" role="status" aria-live="polite">{message}</div>}
     <div className="card sync-selector">
       <div className="sync-source-fields">
-      <label>状态文件<select disabled={locked} value={capsuleID} onChange={e => setCapsuleID(e.target.value)}><option value="">选择状态文件</option>{capsules.map(c => <option key={c.id} value={c.id}>{shortID(c.id)} · {formatDate(c.exportedAt)}</option>)}</select></label>
+      <label>状态文件<input readOnly value={opened?.name ?? ''} placeholder="尚未打开状态文件" /></label>
       <label>软件源<select disabled={locked} value={sourceID} onChange={e => { setSourceID(e.target.value); setProbe(null); setPlan(null); setEpochView(null); setHistory([]); setMessage('') }}><option value="">选择要更新的软件源</option>{capsule?.sources.map(s => <option key={s.source.id} value={s.source.id}>{s.source.name}（{s.source.type}）{s.source.enabled ? '' : ' · 已停用'}</option>)}</select></label>
       </div>
       {selectedSource && <div className="sync-upstream">
@@ -290,10 +288,10 @@ export function InternetSyncPage({ capsules, onCapsules }: Props) {
       <strong>{epochView.epoch.status === 'TRANSFERRING' ? '下载完成，可以带回内网导入' : '本次下载任务'}</strong>
       <p>这次共 {epochView.batches.length} 批。未完成的批次可以直接继续下载，不用重新分析更新。</p>
       {canCancelDownload(epochView.epoch) &&
-        <button className="danger-ghost" disabled={locked || !historyReady} onClick={() => changeTask(epochView.epoch, false)}>取消任务</button>}
+        <button className="danger-ghost" disabled={(locked && !running.size) || !historyReady} onClick={() => changeTask(epochView.epoch)}>取消任务</button>}
     </div>}
     <div className="card sync-download-card">
-      <div className="sync-download-header"><h3>下载保存位置</h3><div className="sync-destination-row"><input disabled={locked} value={destination} onChange={e => setDestination(e.target.value)} aria-label="下载保存位置" placeholder="选择移动硬盘或其他保存位置" /><button disabled={locked} onClick={chooseDestination}>浏览</button><details className="advanced-options compact-options"><summary>高级</summary><label className="inline-label">同时下载的文件数<input type="number" min="1" max="16" disabled={locked} value={concurrency} onChange={e => setConcurrency(Number(e.target.value))} /></label></details></div></div>
+      <div className="sync-download-header"><h3>下载保存位置</h3><div className="sync-destination-row"><input disabled={locked} value={destination} onChange={e => setDestination(e.target.value)} aria-label="下载保存位置" placeholder="选择移动硬盘或其他保存位置" /><button disabled={locked} onClick={chooseDestination}>浏览</button><details className="advanced-options compact-options"><summary>高级</summary><label className="inline-label">同时下载的文件数<input type="number" min="1" max="16" disabled={locked} value={concurrency} onChange={e => { const n = Number(e.target.value); setConcurrency(n); if (Number.isInteger(n) && n >= 1 && n <= 16) localStorage.setItem('download-concurrency', String(n)) }} /></label></details></div></div>
       {batches.length > 0 && <><div className="batch-overview"><div><span>全部批次</span><strong>{formatCount(batches.length)}</strong></div><div><span>已下载或导入</span><strong>{formatCount(finishedCount)}</strong></div><div><span>尚未完成</span><strong>{formatCount(batches.length - finishedCount)}</strong></div><div><span>失败批次</span><strong>{formatCount(failedCount)}</strong></div></div><div className="batch-toolbar"><label>筛选批次<select value={batchFilter} onChange={e => { setBatchFilter(e.target.value); setBatchPage(1) }}><option value="all">全部批次</option><option value="pending">尚未完成</option><option value="finished">已下载或导入</option><option value="failed">失败批次</option></select></label><span>显示 {filteredBatches.length ? (page - 1) * PAGE_SIZE + 1 : 0}–{Math.min(page * PAGE_SIZE, filteredBatches.length)} / {formatCount(filteredBatches.length)} 批</span></div></>}
       {batches.length ? <><div className="batch-grid">{visibleBatches.map(batch => {
         const p = progress[batch.id]; const total = p?.totalBytes ?? batch.plannedBytes; const state = p?.batch.status ?? batch.status; const finished = ['READY', 'IMPORTED'].includes(state); const done = p?.downloadedBytes ?? (finished ? total : 0); const pct = finished ? 100 : total ? Math.min(100, Math.max(0, done / total * 100)) : 0; const active = running.has(batch.id); const label = !active && state === 'DOWNLOADING' ? '等待继续下载' : !active && state === 'VERIFYING' ? '等待继续校验和打包' : statusLabel(state); const rate = active ? rates[batch.id] ?? 0 : 0; const savedProgressUnknown = !p && !finished && ['DOWNLOADING', 'VERIFYING'].includes(state)

@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/ynw0/airgap-mirror/internal/domain"
 	"github.com/ynw0/airgap-mirror/internal/integrity"
@@ -35,50 +34,12 @@ func (d Downloader) DownloadBatch(ctx context.Context, bid, out string) error {
 	if e != nil {
 		return e
 	}
-	n := d.Concurrency
-	if n <= 0 {
-		n = 4
-	}
-	jobs := make(chan domain.Pack)
-	errs := make(chan error, 1)
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for p := range jobs {
-				if x := d.downloadPack(ctx, p, out); x != nil {
-					select {
-					case errs <- x:
-						cancel()
-					default:
-					}
-					return
-				}
-			}
-		}()
-	}
-loop:
 	for _, p := range ps {
-		select {
-		case jobs <- p:
-		case <-ctx.Done():
-			break loop
+		if err := d.downloadPack(ctx, p, out); err != nil {
+			return err
 		}
 	}
-	close(jobs)
-	wg.Wait()
-	select {
-	case x := <-errs:
-		return x
-	default:
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return nil
-	}
+	return nil
 }
 func (d Downloader) downloadPack(ctx context.Context, p domain.Pack, out string) error {
 	dir := filepath.Join(out, "packs")
@@ -112,6 +73,22 @@ func (d Downloader) downloadPack(ctx context.Context, p domain.Pack, out string)
 		defer existing.Close()
 	}
 	existingDone := !existed
+	n := d.Concurrency
+	if n <= 0 {
+		n = 4
+	}
+	if n > 16 {
+		_ = w.Close()
+		return fmt.Errorf("文件并发数不能超过 16")
+	}
+	pending := make([]preparedEntry, 0, n)
+	flush := func() error {
+		if err := d.prepareAndAppend(ctx, w, pth, pending); err != nil {
+			return err
+		}
+		pending = pending[:0]
+		return nil
+	}
 
 	err = d.Exec.WalkPackArtifacts(ctx, p.ID, func(a domain.Artifact) error {
 		st, stateErr := d.Progress.EntryState(ctx, a.ID)
@@ -159,6 +136,9 @@ func (d Downloader) downloadPack(ctx context.Context, p domain.Pack, out string)
 			return fmt.Errorf("database marks artifact %s VERIFIED but pack has no matching record: %w", a.ID, domain.ErrConflict)
 		}
 		if a.Operation == domain.ArtifactDelete {
+			if err := flush(); err != nil {
+				return err
+			}
 			if !a.Metadata || a.Size != 0 || a.SHA256 == "" || a.LocalSourcePath != "" || a.UpstreamURL != "" {
 				return fmt.Errorf("invalid metadata tombstone %s: %w", a.ID, domain.ErrInvalid)
 			}
@@ -172,56 +152,15 @@ func (d Downloader) downloadPack(ctx context.Context, p domain.Pack, out string)
 			return d.Progress.MarkEntryState(ctx, domain.DownloadEntryProgress{EntryID: a.ID, Status: domain.DownloadVerified, Downloaded: 0})
 		}
 
-		tmp := pth + "." + a.ID + ".part"
-		sourcePath := tmp
-		removeSource := true
-		var sha string
-		var size int64
-		var materializeErr error
-		switch {
-		case a.LocalSourcePath != "" && a.UpstreamURL != "":
-			return fmt.Errorf("artifact %s has both local and upstream sources: %w", a.ID, domain.ErrInvalid)
-		case a.LocalSourcePath != "":
-			sourcePath = a.LocalSourcePath
-			removeSource = false
-			sha, size, materializeErr = verifyFile(sourcePath, a.UpstreamIntegrity)
-			if materializeErr == nil && (size != a.Size || a.SHA256 == "" || sha != strings.ToLower(a.SHA256)) {
-				materializeErr = fmt.Errorf("generated artifact %s integrity mismatch: %w", a.ID, domain.ErrConflict)
-			}
-		case a.UpstreamURL != "":
-			sha, size, materializeErr = d.downloadArtifact(ctx, a, tmp, st)
-		default:
-			return fmt.Errorf("artifact %s has no content source: %w", a.ID, domain.ErrInvalid)
+		pending = append(pending, preparedEntry{artifact: a, state: st})
+		if len(pending) == n {
+			return flush()
 		}
-		if materializeErr != nil {
-			return fmt.Errorf("读取文件 %s: %w", a.LogicalPath, materializeErr)
-		}
-		if materializeErr = d.Plans.FinalizeArtifact(ctx, a.ID, size, sha); materializeErr != nil {
-			return materializeErr
-		}
-		a.SHA256 = sha
-		f, openErr := os.Open(sourcePath)
-		if openErr != nil {
-			return openErr
-		}
-		loc, appendErr := w.Append(ctx, domain.PackEntry{Artifact: a}, f)
-		closeErr := f.Close()
-		if appendErr != nil {
-			return appendErr
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-		if err := d.Plans.SetArtifactPackLocation(ctx, a.ID, loc); err != nil {
-			return err
-		}
-		if removeSource {
-			if err := os.Remove(tmp); err != nil {
-				return err
-			}
-		}
-		return d.Progress.MarkEntryState(ctx, domain.DownloadEntryProgress{EntryID: a.ID, Status: domain.DownloadVerified, Downloaded: size})
+		return nil
 	})
+	if err == nil {
+		err = flush()
+	}
 	if err != nil {
 		_ = w.Close()
 		return err

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { app } from '../backend'
+import { useRecordList } from '../components/useRecordList'
 import { SourceEditor } from '../components/SourceEditor'
 import { errorText, formatBytes, formatCount, formatDate, shortID, statusLabel } from '../format'
 import type { ConnectionCheck, AgentOverview, Epoch, Source, SourceInput } from '../types'
@@ -12,9 +13,8 @@ type Props = {
 }
 
 export function SourceStatePage({ overview, onOverview, onCapsuleChanged, onMaintenance }: Props) {
-  const [baseURL, setBaseURL] = useState('')
+  const [baseURL, setBaseURL] = useState('http://mirror.costar.com/mirror-control')
   const [token, setToken] = useState('')
-  const [username, setUsername] = useState('')
   const [checks, setChecks] = useState<ConnectionCheck[]>([])
   const [diagnosing, setDiagnosing] = useState(false)
   const [search, setSearch] = useState('')
@@ -26,6 +26,9 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged, onMain
   const [editor, setEditor] = useState<Source | 'create' | null>(null)
   const [epochSourceID, setEpochSourceID] = useState('')
   const [epochs, setEpochs] = useState<Epoch[]>([])
+  const syncList = useRecordList('epochs:'+overview?.baseUrl)
+  const visibleEpochs = epochs.filter(e=>syncList.visible(e.id))
+  const endedEpochs = visibleEpochs.filter(e=>['FAILED','CANCELLED','COMPLETE'].includes(e.status))
   const selectedIDs = useMemo(() => (overview?.sources ?? []).filter(row => selected.has(row.source.id)).map(row => row.source.id), [selected, overview])
   const visibleSources = useMemo(() => { const q = search.trim().toLowerCase(); return (overview?.sources ?? []).filter(row => [row.source.name, row.source.type, row.source.provider, row.source.rootPath].join(' ').toLowerCase().includes(q)) }, [overview, search])
 
@@ -67,9 +70,7 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged, onMain
     if (!baseURL.trim()) { setMessage('请填写内网服务器地址，例如 http://192.168.21.4:8787'); return }
     setBusy(true); setMessage(''); setChecks([])
     try {
-      const value = username.trim()
-        ? await app().ConnectWithPassword(baseURL, username.trim(), token)
-        : await app().ConnectAgent(baseURL, token)
+      const value = await app().ConnectAgent(baseURL, token)
       onOverview(value)
       setToken('')
       setSelected(new Set(value.sources.filter(x => x.source.enabled).map(x => x.source.id)))
@@ -142,8 +143,7 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged, onMain
     <p>请使用管理员提供的 Agent 地址和连接令牌。可以直接连接 <code>http://192.168.21.4:8787</code>，也可以使用已配置的 HTTPS 反向代理地址，例如 <code>https://mirror.costar.com/mirror-control</code>。</p>
     <div className="card form-grid agent-form">
       <label>内网服务器地址<input value={baseURL} onChange={e => { setBaseURL(e.target.value); setChecks([]) }} disabled={!!overview || busy || diagnosing} placeholder="例如 http://192.168.21.4:8787" /></label>
-      <label>账号（用令牌时留空）<input value={username} onChange={e => { setUsername(e.target.value); setChecks([]) }} disabled={!!overview || busy || diagnosing} /></label>
-      <label>{username.trim() ? '密码' : '连接令牌'}<input type="password" value={token} onChange={e => { setToken(e.target.value); setChecks([]) }} onKeyDown={e => { if (e.key === 'Enter' && !busy && !diagnosing && !overview) void connect() }} disabled={!!overview || busy || diagnosing} /></label>
+      <label>连接令牌<input type="password" value={token} onChange={e => { setToken(e.target.value); setChecks([]) }} onKeyDown={e => { if (e.key === 'Enter' && !busy && !diagnosing && !overview) void connect() }} disabled={!!overview || busy || diagnosing} /></label>
       <div className="button-row align-end">
         {!overview ? <button className="primary" disabled={busy || diagnosing} onClick={connect}>连接服务器</button> : <>
           <button disabled={busy} onClick={refresh}>刷新</button><button className="danger-ghost" disabled={busy} onClick={disconnect}>断开连接</button>
@@ -183,7 +183,7 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged, onMain
 
     {overview && <details className="secondary-section"><summary>查看服务器同步任务记录</summary><div className="secondary-section-body"><div className="card table-card">
       <div className="card-title">
-        <span>同步任务记录</span>
+        <span>同步任务记录</span><button disabled={!endedEpochs.length} onClick={()=>syncList.hide(endedEpochs.map(e=>e.id))}>清空已结束记录</button>
         <span>{epochSource?.state.activeEpochId ? `有未完成的同步任务` : '没有未完成的同步任务'}</span>
       </div>
       <div className="form-grid">
@@ -192,14 +192,14 @@ export function SourceStatePage({ overview, onOverview, onCapsuleChanged, onMain
         </select></label>
       </div>
       <div className="table-wrap"><table><thead><tr><th>任务编号</th><th>状态</th><th>更新范围</th><th>数据量</th><th>批次</th><th>创建时间</th><th></th></tr></thead>
-        <tbody>{epochs.length ? epochs.map(e => <tr key={e.id}>
+        <tbody>{visibleEpochs.length ? visibleEpochs.map(e => <tr key={e.id}>
           <td><code>{shortID(e.id)}</code></td>
           <td><span className={`status status-${e.status.toLowerCase()}`}>{statusLabel(e.status)}</span></td>
           <td><small className="mono clip">{e.baseCursor.value || '∅'} → {e.targetCursor.value || '∅'}</small></td>
           <td>{formatBytes(e.totalBytes)}<small>{formatCount(e.totalObjects)} 个文件</small></td>
           <td>{e.totalBatches}</td>
           <td>{formatDate(e.createdAt)}</td>
-          <td>{e.status !== 'COMPLETE' && e.status !== 'CANCELLED' ? <button className="danger-ghost" disabled={busy} onClick={() => cancelEpoch(e)}>取消</button> : null}</td>
+          <td>{!['COMPLETE','CANCELLED','FAILED'].includes(e.status) ? <button className="danger-ghost" disabled={busy} onClick={() => cancelEpoch(e)}>取消任务</button> : <button onClick={()=>syncList.hide([e.id])}>移除记录</button>}</td>
         </tr>) : <tr><td colSpan={7} className="empty">这个软件源还没有同步任务。</td></tr>}</tbody>
       </table></div>
     </div>

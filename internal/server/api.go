@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ynw0/airgap-mirror/internal/logarchive"
 	"io"
 	"net/http"
 	"os"
@@ -20,20 +21,19 @@ import (
 )
 
 type API struct {
-	Store            ports.ServerStore
-	Catalog          ports.CatalogStore
-	Registry         ports.AdapterRegistry
-	Registrar        service.BundleRegistrar
-	Transfer         service.TransferService
-	Importer         service.ImportService
-	Capsules         service.CapsuleService
-	ExportJobs       *service.ExportJobs
-	Capacity         ports.CapacityInspector
-	BearerToken      string
-	Signer           *service.APTSigner
-	Now              func() time.Time
-	OperatorUser     string
-	OperatorPassword string
+	Archive     *logarchive.Archive
+	Store       ports.ServerStore
+	Catalog     ports.CatalogStore
+	Registry    ports.AdapterRegistry
+	Registrar   service.BundleRegistrar
+	Transfer    service.TransferService
+	Importer    service.ImportService
+	Capsules    service.CapsuleService
+	ExportJobs  *service.ExportJobs
+	Capacity    ports.CapacityInspector
+	BearerToken string
+	Signer      *service.APTSigner
+	Now         func() time.Time
 
 	importMu      sync.Mutex
 	importSources map[string]struct{}
@@ -90,7 +90,6 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/public/sources", a.publicSources)
 	mux.HandleFunc("GET /api/v1/public/apt-key.asc", a.publicAptKey)
 	mux.HandleFunc("GET /setup.js", a.setupScript)
-	mux.HandleFunc("POST /api/v1/login", a.login)
 	mux.HandleFunc("GET /api/v1/health", a.health)
 	mux.HandleFunc("GET /", a.webUI)
 	mux.HandleFunc("GET /downloads/configure-agent.sh", a.downloadAgentConfig)
@@ -99,6 +98,11 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /npm/{sourceID}/-/ping", a.npmPing)
 	mux.HandleFunc("GET /npm/{sourceID}/{package...}", a.npmPackument)
 	secure := func(h http.HandlerFunc) http.Handler { return a.auth(h) }
+	if a.Archive != nil {
+		mux.Handle("GET /api/v1/logs/settings", secure(a.archiveSettings))
+		mux.Handle("PUT /api/v1/logs/settings", secure(a.setArchiveSettings))
+		mux.Handle("POST /api/v1/logs/activity", secure(a.recordActivity))
+	}
 	mux.Handle("GET /api/v1/capacity", secure(a.capacity))
 	mux.Handle("GET /api/v1/sources", secure(a.sourcesList))
 	mux.Handle("POST /api/v1/discover", secure(a.discover))
@@ -119,6 +123,13 @@ func (a *API) Handler() http.Handler {
 		mux.Handle("POST /api/v1/state/export-jobs", secure(a.enqueueExport))
 		mux.Handle("GET /api/v1/state/export-jobs", secure(a.listExports))
 		mux.Handle("GET /api/v1/state/export-jobs/{id}", secure(a.getExport))
+		mux.Handle("POST /api/v1/state/export-jobs/{id}/cancel", secure(func(w http.ResponseWriter, r *http.Request) {
+			if err := a.ExportJobs.Cancel(r.Context(), r.PathValue("id")); err != nil {
+				mapError(w, err)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}))
 	}
 	mux.Handle("GET /api/v1/state/exports/{name}", secure(a.stateDownload))
 	mux.Handle("POST /api/v1/imports", secure(a.importCreate))

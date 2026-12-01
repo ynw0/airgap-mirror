@@ -5,13 +5,13 @@ import (
 	"database/sql"
 	"flag"
 	"fmt"
+	"github.com/ynw0/airgap-mirror/internal/logarchive"
 	"log"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -92,7 +92,13 @@ func main() {
 	recoverCancel()
 
 	signer := &service.APTSigner{Sources: store, Catalog: store, Jobs: store, GNUPGHOME: os.Getenv("AIRGAP_MIRROR_GNUPGHOME"), KeyID: os.Getenv("AIRGAP_MIRROR_APT_SIGNING_KEY")}
-	api := &appserver.API{Store: store, Catalog: store, Registry: registry, Registrar: service.BundleRegistrar{Store: store, Capacity: capacity, StagingRoot: staging}, Transfer: service.TransferService{Store: store}, Importer: importer, Capsules: service.CapsuleService{Store: store, Exporter: store, OutputDir: exports}, Capacity: capacity, BearerToken: token, Signer: signer, OperatorUser: operatorUser(os.Getenv("AIRGAP_MIRROR_USER")), OperatorPassword: os.Getenv("AIRGAP_MIRROR_PASSWORD")}
+	api := &appserver.API{Store: store, Catalog: store, Registry: registry, Registrar: service.BundleRegistrar{Store: store, Capacity: capacity, StagingRoot: staging}, Transfer: service.TransferService{Store: store}, Importer: importer, Capsules: service.CapsuleService{Store: store, Exporter: store, OutputDir: exports}, Capacity: capacity, BearerToken: token, Signer: signer}
+	api.Archive, err = logarchive.Open(maintenanceCtx, db, filepath.Join(filepath.Dir(absDB), "logs", "archive"), true)
+	if err != nil {
+		log.Fatal(err)
+	}
+	archiveDone := make(chan struct{})
+	go func() { defer close(archiveDone); api.Archive.Run(maintenanceCtx) }()
 	api.ExportJobs = &service.ExportJobs{Store: store, Capsules: api.Capsules}
 	exportDone := make(chan struct{})
 	go func() {
@@ -114,6 +120,7 @@ func main() {
 		}
 	}
 	maintenanceCancel()
+	<-archiveDone
 	shutdown, stop := context.WithTimeout(context.Background(), 30*time.Second)
 	defer stop()
 	if err = httpServer.Shutdown(shutdown); err != nil {
@@ -128,12 +135,4 @@ func main() {
 	case <-shutdown.Done():
 		log.Printf("export shutdown: %v; unfinished exports will be recovered on restart", shutdown.Err())
 	}
-}
-
-func operatorUser(name string) string {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return "admin"
-	}
-	return name
 }
