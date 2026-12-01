@@ -90,7 +90,7 @@ test('overview distinguishes unavailable capacity from a normal disk', () => {
 test('task center offers the appropriate maintenance actions', async () => {
   const requests = [], notices = []
   let confirmed = false
-  const controls = vm.runInNewContext(functions('function taskControls(', 'function renderTasks(') + ';taskControls', {
+  const controls = vm.runInNewContext(functions('function taskControls(', 'const historyKey=') + ';taskControls', {
     make: () => ({children: [], appendChild(child) { this.children.push(child) }}),
     action: (label, run) => ({label, run}),
     api: async (path, options) => requests.push([path, options.method]),
